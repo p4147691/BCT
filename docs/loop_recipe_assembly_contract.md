@@ -73,3 +73,23 @@ payload is a conflict. `UNKNOWN` enters reconciliation and `sync` checks the
 same delayed Watch instead of issuing a new Operation. Node recovery uses the
 unchanged Check, Recheck, Pause, Prepare Replace, and Commit Replace ledger
 behind a Loop-specific adapter.
+
+
+### Manager-only software verification (opt-in)
+
+For ordinary software implementation and testing, call 'bct_loop_recipe'
+with 'action=prepare, solo=true', then 'action=start, solo=true' using
+the returned 'entry_context_id' and the same request. The prepared entry token
+binds the mode and the exact originating chat turn. Explicit manager/project
+overrides are not supported for solo. Existing supervised runs are unchanged.
+
+The Manager remains the only member of the Loop project. Save the usual
+plan and evidence, then use a successful current-turn 'bct_test' unittest
+receipt from the same Work and assignment in 'operation_refs' together with
+evidence for every configured completion condition. A failed test, stale
+receipt, or a typed completion word alone does not complete the loop.
+Terminal completion still requires the original Watch to observe the exact
+response. Automatic continuation stops after three consecutive turns
+without a fresh passing test, or 20 turns from start or manual resume.
+Use the existing explicit Manager resume only after an observed blocked
+turn; reconcile unresolved original operation receipts, never replay them.

@@ -20,7 +20,7 @@ from .code_block_commands import organize_code_blocks_command
 from .core.capabilities import public_tool_name
 from .core.models import AuthorizationError, ConflictError, PreconditionError, Principal
 from .mcp_catalogue_config import CatalogueSettings
-from .status_views import status_view
+from .status_views import receipt_attention, status_view
 from .task_message_commands import task_message_command
 from .delayed_send_commands import send_delayed_message_command
 from .browser_command_adapters import close_tab as close_tab_command, move_tab as move_tab_command, send_message as send_message_command
@@ -38,7 +38,7 @@ from .chain_direction_commands import ChainDirectionCommands
 from .persistent_loop_runtime import PersistentLoopRuntime, persistent_loop_command
 
 
-from .trace_timing import TRACE_ID as _MCP_TRACE_ID, trace_stage as _trace_stage
+from .trace_timing import TRACE_ID as _MCP_TRACE_ID, trace_stage as _trace_stage, traced_dispatch
 
 from .recipes.runtime import ChainRecipeRuntime
 from .recipes.chain import chain_recipe
@@ -58,6 +58,8 @@ class BCTMCPServer(MCPServer):
                 # Paths, remote response bodies and prose after a symbolic
                 # reason belong in internal diagnostics, not public tool errors.
                 reason = str(cause).split(":", 1)[0]
+                if isinstance(cause, AuthorizationError) and receipt_attention(None, reason):
+                    _trace_stage("approval_required")
                 if reason == "OPERATION_RESULT_ACCESS_DENIED":
                     # Receipts outside the supplied Work must look absent.
                     reason = "OPERATION_NOT_FOUND"
@@ -773,7 +775,7 @@ def build_mcp(
         artifact_refs: list[str] | None = None, receipt_observation: str = "",
         node_observation: str = "", unchanged_rechecks: int = 0,
         instruction_text: str = "", direction_text: str = "",
-        entry_context_id: str = "",
+        entry_context_id: str = "", solo: bool = False,
         manager_conversation_key: str = "", supervisor_conversation_key: str = "",
         network_project_id: str = "", project_operation_id: str = "",
         manager_operation_id: str = "", supervisor_operation_id: str = "",
@@ -1305,7 +1307,7 @@ def build_mcp(
             )
             started_ns = time.perf_counter_ns()
             if background:
-                result = await asyncio.to_thread(
+                result = await traced_dispatch(
                     launch_background_operation,
                     bct,
                     principal=principal,
@@ -1326,12 +1328,12 @@ def build_mcp(
                     operations=bct.operations, principal=principal,
                     work_id=work_id, approval_ref=approval_ref,
                 )
-                value = await asyncio.to_thread(invoke, selected, operation_id, arguments)
+                value = await traced_dispatch(invoke, selected, operation_id, arguments)
                 handler_ms = (time.perf_counter_ns()-started_ns)/1e6
                 _trace_stage("handler_done", tool_kind=selected, handler_ms=handler_ms,
                              wait_ms=0.0, execution_ms=handler_ms)
                 return value
-            result = await asyncio.to_thread(
+            result = await traced_dispatch(
                 bct.operations.run,
                 principal=principal,
                 work_id=work_id,
@@ -1470,6 +1472,10 @@ class LocalBearerMiddleware:
             nonlocal first_response_ns
             if message.get("type") == "http.response.start" and first_response_ns is None:
                 first_response_ns = time.perf_counter_ns()
+                message = {**message, "headers": [
+                    (key, value) for key, value in message.get("headers", [])
+                    if key.lower() != b"x-bct-trace-id"
+                ] + [(b"x-bct-trace-id", trace_id.encode("ascii"))]}
             await send(message)
             if message.get("type") == "http.response.body" and not message.get("more_body", False):
                 finished_ns = time.perf_counter_ns()

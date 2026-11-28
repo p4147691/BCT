@@ -43,6 +43,8 @@ class TraceTests(unittest.TestCase):
                 {p["stage"] for p in payloads},
             )
             self.assertEqual(1, len({p["trace_id"] for p in payloads}))
+            self.assertEqual(dict(sent[0]["headers"])[b"x-bct-trace-id"],
+                             payloads[0]["trace_id"].encode("ascii"))
             self.assertTrue(all(type(p["observed_at_unix_ms"]) is int for p in payloads))
             self.assertTrue(all(p["observed_at_unix_ms"] > 1_000_000_000_000 for p in payloads))
             self.assertNotIn("secret", " ".join(events))

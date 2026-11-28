@@ -883,7 +883,8 @@ class ChainBranchRequestLedger:
             return {"root_work_id": root_work_id, "nodes": [], "branch_requests": [], "manager_attention": []}
 
     @classmethod
-    def list_manager_attention(cls, *, store, principal_id: str, limit: int) -> list[dict]:
+    def list_manager_attention(cls, *, store, principal_id: str, limit: int,
+                               include_waiting_response: bool = False) -> list[dict]:
         """Read the owned roots in status order using one shared Watch lookup."""
         if limit <= 0:
             return []
@@ -904,8 +905,11 @@ class ChainBranchRequestLedger:
                     except sqlite3.OperationalError:
                         continue
                     remaining = limit - len(attention)
+                    items = tree["manager_attention"]
+                    if include_waiting_response:
+                        items = [item for item in tree.get("nodes", ()) if item["state"] == "WAITING_EXTERNAL"] + items
                     attention.extend({"root_work_id": root, **item}
-                                     for item in tree["manager_attention"][:remaining])
+                                     for item in items[:remaining])
         except (sqlite3.OperationalError, AttributeError):
             return []
         return attention

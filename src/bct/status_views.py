@@ -101,3 +101,33 @@ def status_view(snapshot: dict[str, Any], scope: str, sort_by: str = "number") -
     return {"status": "OK", "scope": scope, "monitor": {
         key: monitor.get(key) for key in ("current_nodes", "service", "observability", "schema", "generated_at")
     }}
+
+
+def receipt_attention(outcome: object, error: object = None) -> str | None:
+    """Project evidence without creating an approval or relaxing the replay fence."""
+    if outcome == "UNKNOWN":
+        return "RESULT_UNKNOWN"
+    if outcome in (None, "NOT_APPLIED") and error in (
+        "APPROVAL_REQUIRED", "SIGNED_USER_APPROVAL_REQUIRED", "EXPLICIT_APPROVAL_REQUIRED",
+        "APPROVAL_SIGNED_GRANT_REQUIRED",
+    ):
+        return "APPROVAL_REQUIRED"
+    return None
+
+
+def coordination_attention(snapshot: dict[str, Any], branches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    monitor = snapshot.get("monitor") or {}
+    rows = []
+    for item in monitor.get("claim_diagnostics", []):
+        if receipt_attention(item.get("outcome")) == "RESULT_UNKNOWN":
+            rows.append({"state": "RESULT_UNKNOWN", "work_id": item.get("work_id"),
+                         "operation_id": item.get("operation_id"), "next": "RECONCILE_SAME_RECEIPT_ONLY"})
+    for item in branches:
+        step = item.get("next_safe_step")
+        if item.get("watch_state") == "WATCHING" and step == "WAIT_FOR_EXACT_RESPONSE":
+            rows.append({"state": "AWAITING_WORKER_RESPONSE", "work_id": item.get("work_id"),
+                         "operation_id": item.get("send_operation_id"), "next": step})
+        elif item.get("watch_state") in ("RETURNED_TO_MANAGER", "MANAGER_DECISION_REQUIRED"):
+            rows.append({"state": "AWAITING_MANAGER", "work_id": item.get("work_id"),
+                         "operation_id": item.get("send_operation_id"), "next": step})
+    return rows
