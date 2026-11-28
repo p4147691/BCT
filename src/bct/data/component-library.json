@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "b5ae0ed367fc140981a49b776b0169d0dbc44978ae071aa78b88982da0de7761",
+  "source_fingerprint": "ef024ac7bf16cda276bfe8e34b1af7bd756967f2c43f96714c07b76e2dba4527",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "8d39d850927049f596538e3377da54f712b4f24a7a3217ac9f51341dba0cf950",
+    "docs/component-library.v1.json": "4332c68f834d2e510e7bcc513da78782a3c92c907d9d44e2b11383c6b626ec44",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -20,7 +20,7 @@
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
-    "src/bct/chain_direction.py": "c3baf499c1d6ef459cb45f81cb8122ec03cb730d39a3d8cbddd465a2923a9767",
+    "src/bct/chain_direction.py": "7e67f9363912288da1dd0d2777a6a5193c708d9a7579fa6d8e1693bb018be68f",
     "src/bct/chain_entry_policy.py": "2f8b585702ed615deb83598fbb5755cb62315ad9e9454fe2caa2c8fdd28d7ecf",
     "src/bct/chain_execution_plan.py": "da98ae2aa5efa9593b9a748856e33fe9140d92c5bc45671105b402517988c61f",
     "src/bct/chain_manager_recovery.py": "191f9c5bcc63b3d2508640f44a3cf4d2eac24cba3c6294e50afeea81614d6787",
@@ -54,7 +54,7 @@
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
     "src/bct/loop_turns.py": "95a33e77f62c57eac6f631123632da88bb875c3a154557af9d5afc74116ed5ba",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
-    "src/bct/mcp_server.py": "16c5266942b5d2f647abfcd197a0ad9330c6c13b723ac2c996d39c845255f5d5",
+    "src/bct/mcp_server.py": "5a3cf3cddfcb3f14469c57dd457b1a95315dd5500a2667682d30b8c74dbf71c1",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "f770080d682ee73e75f13f35d8d6f689656d26f4921cf24f0165d503493d3d15",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
@@ -74,7 +74,7 @@
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
     "src/bct/runtime_server.py": "227b8d0a7576dc01443fbefd45b3c7d32c1d1af9598f5c3bc934a229f1dbc32a",
     "src/bct/send_delayed_message.py": "1383a556b7163ee3f3b5aa4bcd1e2250dc04f46d2f8bce4effa0f910b2cf7916",
-    "src/bct/status_queries.py": "9d78b415c68a0b9ec34da1a777db75505066a9b8de903154fa43b4a7415d3e4b",
+    "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",
     "src/bct_maintenance/admission.py": "39c38ac39849e2ab832e716414fb4cf8d3ddb2ef19d0b176bb0c71c8fee72897",
     "src/bct_maintenance/cli.py": "b8ba330f819398a697a8fe019f8b3729d75997921b3bd75fb114340ae7b00344",
@@ -498,7 +498,7 @@
             "symbol": "bct_status / bct_get_conversation_network (public adapters)"
           }
         ],
-        "contract": "Compose status and conversation-network query results with per-call store, principal and snapshot dependencies. The explicit health scope reads Core readiness, maintenance pause and release identity without building the Monitor snapshot. Batch owned-Work branch attention with one Watch lookup per status summary and project pending starts from their selected rows. Use directory-entry metadata for process sessions and keep live process checks. Preserve one provider snapshot read, compact limits, legacy-store handling, trace context and existing query errors without delivery or capability execution.",
+        "contract": "Compose status and conversation-network query results with per-call store, principal and snapshot dependencies. The explicit health scope reads Core readiness, maintenance pause and release identity without building the Monitor snapshot. Batch owned-Work branch attention with one Watch lookup per status summary and project pending starts from their selected rows. Use directory-entry metadata for process sessions and keep live process checks. Project worker response/manager and UNKNOWN attention without schedule or replay effects. Join completed HTTP measurements by server-generated trace ID and report unmeasurable segments as null. Preserve one provider snapshot read, compact limits, legacy-store handling and existing query errors.",
         "effects": [],
         "safety": [
           "single-snapshot",
