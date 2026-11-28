@@ -10,8 +10,8 @@ import time
 from typing import Any, Callable
 
 from .conversation_network import ConversationNetworkError, project_view, resolve_project_id
-from .status_views import STATUS_SCOPES, status_view
-from .trace_timing import TRACE_ID as _MCP_TRACE_ID, trace_stage as _trace_stage
+from .status_views import STATUS_SCOPES, coordination_attention, status_view
+from .trace_timing import TRACE_ID as _MCP_TRACE_ID, trace_stage as _trace_stage, completed_request_timings
 
 
 async def read_status(
@@ -61,10 +61,17 @@ async def read_status(
     from bct.chain_direction import ChainBranchRequestLedger
     chain_branch_attention = await asyncio.to_thread(
         ChainBranchRequestLedger.list_manager_attention,
-        store=bct.store, principal_id=principal_id, limit=5 if compact else 20,
+        store=bct.store, principal_id=principal_id, limit=5 if compact else 20, include_waiting_response=True,
     )
+    monitor = snapshot.get("monitor")
+    if isinstance(monitor, dict) and isinstance(monitor.get("observability"), dict):
+        obs = monitor["observability"]
+        snapshot = {**snapshot, "monitor": {**monitor, "observability": {
+            **obs, "request_timings": completed_request_timings(obs.get("mcp_recent") or []),
+        }}}
     snapshot = {
         **snapshot,
+        "coordination_attention": coordination_attention(snapshot, chain_branch_attention),
         "execute_plan_checks": execute_plan_checks,
         # A saved Direction is not a started Chain. Keep that handoff in
         # the normal Manager status view so it cannot disappear between

@@ -370,6 +370,28 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(Outcome.UNKNOWN, replay.outcome)
         self.assertEqual(2, feature.calls)
 
+    def test_unknown_receipt_does_not_block_unrelated_work_or_reexecute_exact_operation(self):
+        unknown = UnknownFeature()
+        self.replace_feature(unknown)
+        options = dict(principal=self.owner, work_id="work-1", operation_id="original",
+                       capability="write", arguments={"resource": "unknown-target"})
+        first = self.bct.operations.run(**options)
+        self.assertEqual(Outcome.UNKNOWN, first.outcome)
+        self.assertEqual(1, unknown.calls)
+        self.bct.create_work(work_id="independent", request_summary="independent",
+                             roots=[str(self.root)], actions=["write"], principal=self.owner)
+        counter = CountingFeature()
+        self.replace_feature(counter)
+        other = self.bct.operations.run(principal=self.owner, work_id="independent",
+                                        operation_id="independent-op", capability="write",
+                                        arguments={"resource": "another-target"})
+        self.assertEqual(Outcome.APPLIED, other.outcome)
+        self.assertEqual(1, counter.calls)
+        original = self.bct.operations.run(**options)
+        self.assertEqual(Outcome.UNKNOWN, original.outcome)
+        self.assertTrue(original.duplicate)
+        self.assertEqual(1, counter.calls)
+
     def test_generic_feature_exception_is_failed_not_unknown_and_releases_claim(self):
         feature = UnexpectedFeature()
         self.replace_feature(feature)

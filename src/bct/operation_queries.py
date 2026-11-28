@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+import sqlite3
 import time
 from typing import Any, Callable
+
+from .status_views import receipt_attention
+from .trace_timing import TRACE_ID
 
 
 async def read_operation(
@@ -24,18 +28,27 @@ async def read_operation(
         )
         if result.state.value == "FINISHED" or time.monotonic() >= deadline:
             value = result.as_dict()
-            steps = await asyncio.to_thread(
-                store.get_operation_steps_for, operation_id=operation_id,
-                work_id=work_id, principal_id=principal_id,
-            )
-            if steps:
-                value["step_journal"] = steps
-            effect_journal = await asyncio.to_thread(
-                store.get_effect_journal_for, operation_id=operation_id,
-                work_id=work_id, principal_id=principal_id,
-            )
-            if effect_journal:
-                value["effect_journal"] = effect_journal
+            attention = receipt_attention(value.get("outcome"), value.get("error"))
+            if attention:
+                value["attention"] = attention
+                if attention == "RESULT_UNKNOWN":
+                    value["next_safe_step"] = "RECONCILE_SAME_RECEIPT_ONLY"
+            if (trace_id := TRACE_ID.get()) is not None:
+                value["mcp_trace_id"] = trace_id
+            # Both journals are supplemental; never obscure the exact owned
+            # verdict due to a transient SQLite read error in either journal.
+            # Authorisation and the primary receipt lookup remain fail-closed.
+            for key, query in (("step_journal", store.get_operation_steps_for),
+                               ("effect_journal", store.get_effect_journal_for)):
+                try:
+                    journal = await asyncio.to_thread(
+                        query, operation_id=operation_id, work_id=work_id, principal_id=principal_id,
+                    )
+                except sqlite3.OperationalError:
+                    value.setdefault("unavailable_journals", []).append(key)
+                else:
+                    if journal:
+                        value[key] = journal
             if trace_stage is not None:
                 handler_ms = (time.perf_counter_ns() - started_ns) / 1e6
                 trace_stage(
