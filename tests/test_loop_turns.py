@@ -108,8 +108,9 @@ class LoopTurnTests(unittest.TestCase):
         self.service.latest = lambda **arguments: self.responses.get(arguments["conversation_key"], {})
         self.service._activity_for = lambda _watch: {}
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
-                         context=("original", "direction", OWNER, SUPERVISOR, "network"),
-                         overall_plan="overall", conditions={"criterion": "criterion description"})
+                         context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
+                         overall_plan="overall", conditions={"criterion": "criterion description"},
+                         solo=self._testMethodName.startswith("test_solo"))
         with self.store.transaction() as db:
             db.execute("INSERT INTO conversation_network_projects VALUES('network','Loop',1,0,0)")
             db.execute("""INSERT INTO conversation_network_conversations
@@ -134,7 +135,7 @@ class LoopTurnTests(unittest.TestCase):
             "route": route, "result": "observed result", "next_instruction": "read and verify", **fields,
         })
 
-    def reply(self, number, conversation):
+    def reply(self, number, conversation, expected_state="OBSERVED"):
         text = f"assistant response {number}"
         user_key = "user-first" if number == 1 else f"user-{number}"
         user_sha = _rcc_submitted_text_sha256(self.ops.sends.get(conversation, "original"))
@@ -149,6 +150,60 @@ class LoopTurnTests(unittest.TestCase):
             "responseSha256": hashlib.sha256(text.encode()).hexdigest(),
         }
         self.assertEqual(self.runner.run_once()[0]["state"], "OBSERVED")
+        self.assertEqual(self.turns.status("loop")["turn"]["state"] if expected_state=="BLOCKED" else "OBSERVED", expected_state)
+
+    def _solo_test_receipt(self, ref, status):
+        self.store.begin_operation(operation_id=ref, work=self.work, principal_id="owner",
+            request_digest=ref, capability="test", target="fixture", resources=(), policy_revision="test")
+        self.store.finish_operation(operation_id=ref, outcome=Outcome.APPLIED, error=None, release_claims=True,
+            evidence={"kind":"unittest","status":status,"returncode":0 if status=="PASS" else 1})
+
+    def test_solo_complete_requires_fresh_pass_and_exact_watch(self):
+        self.turns.save_plan("loop",1,OWNER,plan_id="solo-plan",expected_revision=0,plan=PLAN)
+        candidate={"route":"complete","result":"checked","condition_evidence":{"criterion":"fixture passed"}}
+        self._solo_test_receipt("failed-test","FAIL")
+        with self.assertRaisesRegex(LoopContractError,"LOOP_SOLO_FRESH_PASS_REQUIRED"):
+            self.turns.decide("loop",1,OWNER,decision={**candidate,"operation_refs":["failed-test"]})
+        self._solo_test_receipt("passed-test","PASS")
+        with self.assertRaisesRegex(LoopContractError,"LOOP_COMPLETION_EVIDENCE_INCOMPLETE"):
+            self.turns.decide("loop",1,OWNER,decision={**candidate,"condition_evidence":{},"operation_refs":["passed-test"]})
+        with self.assertRaisesRegex(LoopContractError,"LOOP_SOLO_MANAGER_ONLY"):
+            self.turns.decide("loop",1,OWNER,decision={"route":"handoff","result":"checked","next_instruction":"continue"})
+        self.turns.decide("loop",1,OWNER,decision={**candidate,"operation_refs":["passed-test"]})
+        self.assertNotEqual(self.turns.status("loop")["objective"]["run_state"],"COMPLETED")
+        self.reply(1,OWNER)
+        done=self.turns.status("loop")
+        self.assertEqual(done["objective"]["run_state"],"COMPLETED")
+        self.assertEqual(done["turn"]["response_turn_key"],"assistant-1")
+        self.assertFalse(any(args.get("conversation_key")==SUPERVISOR for _,args in self.ops.calls))
+
+    def test_solo_unknown_claim_cannot_trigger_a_another_turn(self):
+        self.store.begin_operation(operation_id="original-effect",work=self.work,principal_id="owner",
+            request_digest="original",capability="browser",target=OWNER,resources=("fixture",),policy_revision="test")
+        self.store.finish_operation(operation_id="original-effect",outcome=Outcome.UNKNOWN,error="uncertain",
+            evidence={},release_claims=False)
+        self.turns.save_plan("loop",1,OWNER,plan_id="solo-plan",expected_revision=0,plan=PLAN)
+        result={"route":"continue","result":"unknown","next_instruction":"do not replay"}
+        with self.assertRaisesRegex(LoopContractError,"LOOP_SOLO_RECONCILIATION_REQUIRED"):
+            self.turns.decide("loop",1,OWNER,decision=result)
+        self.turns.decide("loop",1,OWNER,decision={**result,"route":"blocked"})
+        self.reply(1,OWNER,expected_state="BLOCKED")
+        with self.assertRaisesRegex(LoopContractError,"LOOP_SOLO_RECONCILIATION_REQUIRED"):
+            self.turns.resume("loop",1,OWNER,"resume")
+        self.assertFalse(self.ops.sends)
+
+    def test_solo_no_progress_pauses_then_manager_resume(self):
+        for n in range(1,4):
+            if n>1: self.prepare(OWNER)
+            self.decision(n,OWNER,"continue")
+            if n<3:
+                self.reply(n,OWNER)
+        # Third no-progress result is observed and blocked rather than sent onward.
+        self.assertEqual(self.turns.status("loop")["turn"]["decision"]["route"],"blocked")
+        with self.assertRaisesRegex(LoopContractError,"LOOP_BLOCKED_MANAGER_RESUME_REQUIRED"):
+            self.turns.resume("loop",3,OWNER,"resume")
+        self.reply(3,OWNER,expected_state="BLOCKED")
+        self.assertEqual(self.turns.resume("loop",3,OWNER,"new verification evidence")["turn"]["turn"],4)
 
     def test_multi_turn_dubbing_plan_carries_quality_failure_and_next_step(self):
         plan = dict(PLAN, target="324-second source, cues 12 and 17",

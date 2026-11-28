@@ -775,7 +775,7 @@ def build_mcp(
         artifact_refs: list[str] | None = None, receipt_observation: str = "",
         node_observation: str = "", unchanged_rechecks: int = 0,
         instruction_text: str = "", direction_text: str = "",
-        entry_context_id: str = "",
+        entry_context_id: str = "", solo: bool = False,
         manager_conversation_key: str = "", supervisor_conversation_key: str = "",
         network_project_id: str = "", project_operation_id: str = "",
         manager_operation_id: str = "", supervisor_operation_id: str = "",

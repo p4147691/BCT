@@ -71,6 +71,10 @@ class LoopRecipeLedger:
                     conditions_json TEXT NOT NULL,
                     completion_json TEXT
                 );
+                CREATE TABLE IF NOT EXISTS loop_recipe_solo (
+                    loop_id TEXT PRIMARY KEY REFERENCES loop_recipe_objectives(loop_id),
+                    last_manual_resume INTEGER NOT NULL DEFAULT 0
+                );
                 CREATE TABLE IF NOT EXISTS loop_recipe_turns (
                     loop_id TEXT NOT NULL REFERENCES loop_recipe_objectives(loop_id),
                     turn INTEGER NOT NULL,
@@ -153,19 +157,19 @@ class LoopRecipeLedger:
     @staticmethod
     def context_values(instruction_text: str, direction_text: str,
                        manager_conversation_key: str, supervisor_conversation_key: str,
-                       network_project_id: str) -> tuple[str, ...]:
+                       network_project_id: str, *, solo: bool = False) -> tuple[str, ...]:
         values = (
             instruction_text.strip(), direction_text.strip(),
             manager_conversation_key.strip().lower(),
             supervisor_conversation_key.strip().lower(), network_project_id.strip(),
         )
-        if any(not value for value in values):
+        if any(not value for i,value in enumerate(values) if not (solo and i==3)):
             raise LoopContractError("LOOP_CONTEXT_REQUIRED")
         if max(len(values[0]), len(values[1])) > 12000:
             raise LoopContractError("LOOP_CONTEXT_TOO_LONG")
         uuid_pattern = r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
         if (not re.fullmatch(uuid_pattern, values[2])
-                or not re.fullmatch(uuid_pattern, values[3]) or values[2] == values[3]):
+                or (bool(values[3]) if solo else not re.fullmatch(uuid_pattern, values[3])) or values[2] == values[3]):
             raise LoopContractError("LOOP_TOPOLOGY_IDENTITY_INVALID")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", values[4]):
             raise LoopContractError("LOOP_NETWORK_PROJECT_ID_INVALID")

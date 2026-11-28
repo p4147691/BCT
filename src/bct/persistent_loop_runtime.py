@@ -183,7 +183,7 @@ class PersistentLoopCoordinator:
             raise LoopContractError(reason)
         return matches[0]
 
-    async def prepare_start(self, *, work_id, instruction):
+    async def prepare_start(self, *, work_id, instruction, solo=False):
         work = self.commands._owned_work(work_id)
         if not instruction.strip() or len(instruction.strip()) > 12000:
             raise LoopContractError("LOOP_PREPARE_INSTRUCTION_REQUIRED")
@@ -191,15 +191,19 @@ class PersistentLoopCoordinator:
         source_sha = _rcc_submitted_text_sha256(source)
         payload = [1, work.work_id, work.owner_principal_id, work.assignment_epoch,
                    manager, turn_key, source_sha]
+        if solo:
+            payload.append("solo")
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32]
         return {"status": "PREPARED", "effects": "NONE_READ_ONLY", "work_id": work_id,
-                "entry_context_id": "loop-entry-" + digest, "manager": manager,
+                "entry_context_id": "loop-entry-" + digest, "manager": manager, "solo": solo,
                 "instruction_text": source, "source_user_turn_key": turn_key,
                 "source_user_sha256": source_sha}
 
     async def start_from_chat(self, *, work_id, instruction, direction, overall_plan, conditions,
-                              entry_context_id=""):
+                              entry_context_id="", solo=False):
         work = self.commands._owned_work(work_id)
+        if solo and not entry_context_id:
+            raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
         if not all((instruction.strip(), direction.strip(), overall_plan.strip(), conditions)):
             raise LoopContractError("LOOP_START_PLAN_REQUIRED")
         if max(len(instruction.strip()), len(direction.strip())) > 12000:
@@ -208,7 +212,7 @@ class PersistentLoopCoordinator:
         if entry_context_id:
             if not re.fullmatch(r"loop-entry-[a-f0-9]{32}", entry_context_id):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
-            prepared = await self.prepare_start(work_id=work_id, instruction=instruction)
+            prepared = await self.prepare_start(work_id=work_id, instruction=instruction, solo=solo)
             if not hmac.compare_digest(entry_context_id, prepared["entry_context_id"]):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
             manager, source, turn_key = (prepared["manager"], prepared["instruction_text"],
@@ -226,6 +230,8 @@ class PersistentLoopCoordinator:
         saved = await asyncio.to_thread(self.commands.status, loop_id=loop_id)
         if saved.get("context"):
             supervisor_key = saved["context"]["supervisor_conversation_key"]
+        elif solo:
+            supervisor_key = ""
         else:
             with self.runtime.bct.store._readonly() as db:
                 pending = db.execute("""SELECT 1 FROM loop_recipe_supervisor_preparations
@@ -253,12 +259,12 @@ class PersistentLoopCoordinator:
                 return discovery
             supervisor_key = discovery["supervisor_conversation_key"]
         context = self.commands.ledger.context_values(
-            source, direction, manager_key, supervisor_key, project_id,
+            source, direction, manager_key, supervisor_key, project_id, solo=solo,
         )
         started = await asyncio.to_thread(
             turns.start, work=work, loop_id=loop_id, task_id=task_id, context=context,
             overall_plan=overall_plan, conditions=conditions,
-            replace_observed_first_watch=bool(entry_context_id),
+            replace_observed_first_watch=bool(entry_context_id) and not solo, solo=solo,
         )
         if started["turn"] is None:
             topology = await self.configure_topology(
@@ -788,7 +794,7 @@ async def persistent_loop_command(
     artifact_refs: list[str] | None = None,
     receipt_observation: str = "", node_observation: str = "",
     unchanged_rechecks: int = 0,
-    instruction_text: str = "", direction_text: str = "", entry_context_id: str = "",
+    instruction_text: str = "", direction_text: str = "", entry_context_id: str = "", solo: bool = False,
     manager_conversation_key: str = "", supervisor_conversation_key: str = "",
     network_project_id: str = "", project_operation_id: str = "",
     manager_operation_id: str = "", supervisor_operation_id: str = "",
@@ -834,7 +840,7 @@ async def persistent_loop_command(
                 ],
             }
         if action == "prepare":
-            return await coordinator.prepare_start(work_id=work_id, instruction=instruction_text)
+            return await coordinator.prepare_start(work_id=work_id, instruction=instruction_text, solo=solo)
         if action == "discover_supervisor":
             return await asyncio.to_thread(coordinator.discover_supervisor, manager_conversation_key)
         if action == "prepare_supervisor":
@@ -858,8 +864,10 @@ async def persistent_loop_command(
                 return await coordinator.start_from_chat(
                     work_id=work_id, instruction=instruction_text, direction=direction_text,
                     overall_plan=overall_plan, conditions=completion_conditions,
-                    entry_context_id=entry_context_id,
+                    entry_context_id=entry_context_id, solo=solo,
                 )
+            if solo:
+                raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
             if not loop_id or not work_id:
                 raise LoopContractError("LOOP_RUN_IDENTITY_REQUIRED")
             if not all((instruction_text, direction_text, manager_conversation_key,
