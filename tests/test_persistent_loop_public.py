@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -32,6 +33,12 @@ class NoEffects:
 
 class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_from_chat_uses_unique_rcc_turn_and_reuses_armed_run(self):
+        await self._exercise_chat_start(solo=False)
+
+    async def test_public_solo_prepare_start_never_discovers_supervisor(self):
+        await self._exercise_chat_start(solo=True)
+
+    async def _exercise_chat_start(self, *, solo):
         prompt = "Start this `task` in LOOP.\n\nCheck the first Watch."
         source = "BCT Control Start this task in LOOP.\n\n\nCheck the first Watch."
         with tempfile.TemporaryDirectory() as directory:
@@ -52,7 +59,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             server = build_mcp(SimpleNamespace(store=store, operations=operations),
                                status_provider=lambda: {"monitor": monitor}, compact_catalogue=True)
             arguments = {
-                "action": "start", "work_id": "loop-public-work",
+                "action": "start", "work_id": "loop-public-work", "solo": solo,
                 "instruction_text": prompt, "direction_text": "Verify results.",
                 "overall_plan": "Execute and verify.",
                 "completion_conditions": {"result": "Result independently verified."},
@@ -73,7 +80,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                            PersistentLoopCoordinator, "configure_topology", autospec=True
                        ) as topology:
                 rejected = (await server.call_tool("bct_loop_recipe", arguments)).structured_content
-                self.assertEqual(rejected["reason"], "LOOP_START_SOURCE_NOT_UNIQUE")
+                self.assertEqual(rejected["reason"], "LOOP_SOLO_PREPARE_REQUIRED" if solo else "LOOP_START_SOURCE_NOT_UNIQUE")
                 topology.assert_not_awaited()
             with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
                        return_value=observed), patch.object(
@@ -81,7 +88,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                            side_effect=configure,
                        ) as topology:
                 prepared = (await server.call_tool("bct_loop_recipe", {
-                    "action": "prepare", "work_id": arguments["work_id"],
+                    "action": "prepare", "work_id": arguments["work_id"], "solo": solo,
                     "instruction_text": ("[$bct-control](app://asdk_app_6ac3a06ea58c819195b90feb131b6da5) "
                                          + prompt),
                 })).structured_content
@@ -98,11 +105,12 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 topology.assert_not_awaited()
                 with patch.object(LoopTurnRunner, "register_initial_watch",
                                   return_value="WATCH_RECEIPT_PENDING_OR_HELD") as register:
-                    started = (await server.call_tool("bct_loop_recipe", start)).structured_content
+                    with patch.object(PersistentLoopCoordinator,"discover_supervisor", side_effect=AssertionError("solo cannot discover Supervisor")) if solo else nullcontext():
+                        started = (await server.call_tool("bct_loop_recipe", start)).structured_content
                     register.assert_called_once()
                 self.assertEqual(started.get("status"), "FIRST_WATCH_UNCONFIRMED", started)
                 self.assertEqual(started["objective"]["manager_conversation_key"], MANAGER)
-                self.assertEqual(started["objective"]["supervisor_conversation_key"], SUPERVISOR)
+                self.assertEqual(started["objective"]["supervisor_conversation_key"], "" if solo else SUPERVISOR)
                 self.assertEqual(started["objective"]["instruction_text"], source)
                 self.assertEqual(started["turn"]["state"], "PREPARING")
                 self.assertIsNone(started["turn"]["send_operation_id"])

@@ -77,7 +77,9 @@ class LoopTurns:
             LoopRecipeLedger(store)
 
     def start(self, *, work, loop_id, task_id, context, overall_plan, conditions,
-              replace_observed_first_watch=False):
+              replace_observed_first_watch=False, solo=False):
+        if type(solo) is not bool or (solo and context[3]) or (not solo and not context[3]):
+            raise LoopContractError("LOOP_SOLO_TOPOLOGY_INVALID")
         if not _ID.fullmatch(loop_id) or not _ID.fullmatch(task_id):
             raise LoopContractError("LOOP_RUN_IDENTITY_REQUIRED")
         overall_plan, conditions_json = self.validate_plan(overall_plan, conditions)
@@ -91,7 +93,7 @@ class LoopTurns:
                 saved = self._objective(db, loop_id)
                 actual = (saved["task_id"], saved["overall_plan"], saved["conditions_json"],
                           saved["assignment_epoch"], saved["owner_principal_id"])
-                if (run["work_id"] != work.work_id or tuple(saved[key] for key in (
+                if (bool(saved["solo"]) != solo or run["work_id"] != work.work_id or tuple(saved[key] for key in (
                         "instruction_text", "direction_text", "manager_conversation_key",
                         "supervisor_conversation_key", "network_project_id",
                 )) != context or actual != (
@@ -116,6 +118,8 @@ class LoopTurns:
                         (loop_id,task_id,owner_principal_id,assignment_epoch,overall_plan,conditions_json)
                         VALUES(?,?,?,?,?,?)""", (loop_id, task_id, work.owner_principal_id,
                                                 work.assignment_epoch, overall_plan, conditions_json))
+                if solo:
+                    db.execute("INSERT INTO loop_recipe_solo(loop_id) VALUES(?)",(loop_id,))
         return self.status(loop_id)
 
     @staticmethod
@@ -176,7 +180,8 @@ class LoopTurns:
     def _objective(db, loop_id):
         row = db.execute("""SELECT o.*, c.instruction_text, c.direction_text,
                 c.manager_conversation_key, c.supervisor_conversation_key, c.network_project_id,
-                r.work_id, r.state AS run_state, r.current_block_id
+                r.work_id, r.state AS run_state, r.current_block_id,
+                EXISTS(SELECT 1 FROM loop_recipe_solo WHERE loop_id=o.loop_id) AS solo
                 FROM loop_recipe_objectives o JOIN loop_recipe_v2_contexts c USING(loop_id)
                 JOIN loop_recipe_v2_runs r USING(loop_id) WHERE o.loop_id=?""", (loop_id,)).fetchone()
         if row is None:
@@ -265,7 +270,9 @@ class LoopTurns:
         objective["completion_conditions"] = json.loads(objective.pop("conditions_json"))
         objective["completion"] = json.loads(objective.pop("completion_json") or "null")
         result = {"status": "OK", "objective": objective, "turn": self._turn_view(turn),
-                  "planning_guidance": _PLAN_GUIDANCE,
+                  "planning_guidance": (_PLAN_GUIDANCE + " This Loop is solo. Do not hand off or create another node. "
+                      "Complete only with a fresh passing bct_test unittest receipt and evidence for every saved criterion."
+                      if objective["solo"] else _PLAN_GUIDANCE),
                   "previous_turn": self._turn_view(prior), "plan": dict(plan) if plan else None,
                   "progress": dict(progress) if progress else None,
                   "previous_plan_progress": dict(previous_progress) if previous_progress else None,
@@ -331,6 +338,14 @@ class LoopTurns:
                 self._insert_turn(db, objective, turn=1, actor="MANAGER", delay=recovery_delay)
         return self.status(loop_id)
 
+    @staticmethod
+    def _solo_receipts_clear(db, objective):
+        if db.execute("""SELECT 1 FROM resource_claims c JOIN operations o USING(operation_id)
+                     WHERE o.work_id=? AND o.assignment_epoch=? AND o.outcome='UNKNOWN'
+                       AND c.unresolved=1 LIMIT 1""",
+                     (objective["work_id"],objective["assignment_epoch"])).fetchone():
+            raise LoopContractError("LOOP_SOLO_RECONCILIATION_REQUIRED")
+
     def resume(self, loop_id, turn, conversation_key, instruction):
         instruction = _text(instruction, 2000)
         with self.store.transaction() as db:
@@ -346,6 +361,13 @@ class LoopTurns:
             if db.execute("SELECT 1 FROM loop_recipe_turns WHERE conversation_key=? AND due_at IS NOT NULL",
                           (conversation_key,)).fetchone():
                 raise LoopContractError("LOOP_CONVERSATION_ALREADY_WATCHED")
+            if objective["solo"]:
+                # Only an observed policy stop is resumable this way. An unconfirmed
+                # outgoing effect must follow its original receipt recovery path.
+                if not current["response_turn_key"] or not current["response_sha256"]:
+                    raise LoopContractError("LOOP_SOLO_RECONCILIATION_REQUIRED")
+                self._solo_receipts_clear(db, objective)
+                db.execute("UPDATE loop_recipe_solo SET last_manual_resume=? WHERE loop_id=?",(turn,loop_id))
             self._insert_turn(db, objective, turn=turn + 1, actor="MANAGER",
                               source_turn=turn, instruction=instruction, deliver=True)
             db.execute("""UPDATE loop_recipe_v2_runs SET state='WAITING',
@@ -431,6 +453,13 @@ class LoopTurns:
         with self.store.transaction() as db:
             objective, current = self._working_turn(db, loop_id, turn, conversation_key)
             manager = current["actor"] == "MANAGER"
+            solo = bool(objective["solo"])
+            if solo:
+                self._check_topology(db, objective)
+                if route in {"continue", "wait", "complete"}:
+                    self._solo_receipts_clear(db, objective)
+                if not manager or route in {"handoff", "return"}:
+                    raise LoopContractError("LOOP_SOLO_MANAGER_ONLY")
             if (route in {"handoff", "complete"} and not manager) or (route == "return" and manager):
                 raise LoopContractError("LOOP_DECISION_ACTOR_MISMATCH")
             plan = db.execute("""SELECT plan_id,revision,plan_json FROM loop_recipe_detail_plans
@@ -444,8 +473,9 @@ class LoopTurns:
                     raise LoopContractError("LOOP_TURN_REVIEW_REQUIRED")
                 turn_review = {key: _text(turn_review.get(key), 4000) for key in _REVIEW_FIELDS}
             capabilities = set()
+            passed = set()
             for ref in operation_refs:
-                operation = db.execute("""SELECT capability,created_at FROM operations
+                operation = db.execute("""SELECT capability,created_at,evidence_json FROM operations
                         WHERE operation_id=? AND work_id=? AND principal_id=? AND assignment_epoch=?
                           AND state='FINISHED' AND outcome='APPLIED'""",
                                        (ref, objective["work_id"], objective["owner_principal_id"],
@@ -453,6 +483,10 @@ class LoopTurns:
                 if not operation:
                     raise LoopContractError("LOOP_APPLIED_OPERATION_REQUIRED")
                 capabilities.add((operation["capability"], operation["created_at"]))
+                if solo and operation["capability"]=="test":
+                    evidence=json.loads(operation["evidence_json"] or "{}")
+                    if evidence.get("kind")=="unittest" and evidence.get("status")=="PASS" and evidence.get("returncode")==0:
+                        passed.add((ref,operation["created_at"]))
             if route == "return":
                 handoff = db.execute("""SELECT turn,decision_json FROM loop_recipe_turns
                     WHERE loop_id=? AND turn<? AND actor='MANAGER'
@@ -473,10 +507,23 @@ class LoopTurns:
                 verified = {capability for capability, created_at in capabilities if created_at >= sent[0]}
                 if not set(expected.get("required_capabilities", ())).issubset(verified):
                     raise LoopContractError("LOOP_SUPERVISOR_OPERATION_EVIDENCE_INCOMPLETE")
+            if solo:
+                watch = db.execute("SELECT created_at FROM operations WHERE operation_id=? AND work_id=? AND state='FINISHED' AND outcome='APPLIED'",
+                                   (current["watch_operation_id"],objective["work_id"])).fetchone()
+                fresh = bool(watch and any(created>=watch["created_at"] for _,created in passed))
+                if route=="complete" and not fresh:
+                    raise LoopContractError("LOOP_SOLO_FRESH_PASS_REQUIRED")
+                if route in {"continue","wait"}:
+                    last = db.execute("SELECT last_manual_resume FROM loop_recipe_solo WHERE loop_id=?",(loop_id,)).fetchone()[0]
+                    previous = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn>? AND turn<? ORDER BY turn DESC LIMIT 2",(loop_id,last,turn)).fetchall()
+                    no_progress = not fresh and sum(bool(json.loads(row[0] or "{}").get("solo_no_progress")) for row in previous)>=2
+                    if no_progress or turn-last>=20:
+                        route="blocked"
+                        next_instruction="Review the saved evidence, then explicitly resume without replaying unresolved effects."
             if route == "complete":
                 source = db.execute("SELECT * FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
                                     (loop_id, current["source_turn"])).fetchone()
-                if (source is None or source["actor"] != "SUPERVISOR"
+                if not solo and (source is None or source["actor"] != "SUPERVISOR"
                         or not source["response_turn_key"] or not source["response_sha256"]
                         or json.loads(source["decision_json"])["route"] != "return"):
                     raise LoopContractError("LOOP_SUPERVISOR_RETURN_REQUIRED")
@@ -486,6 +533,8 @@ class LoopTurns:
                      "condition_evidence": condition_evidence, "operation_refs": operation_refs,
                      "plan": {key: plan[key] for key in ("plan_id", "revision")} if plan else None,
                      "delay_seconds": delay, "required_capabilities": required_capabilities}
+            if solo:
+                value["solo_no_progress"] = not fresh
             if turn_review is not None:
                 value["turn_review"] = turn_review
             if plan:
