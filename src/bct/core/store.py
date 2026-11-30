@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .models import ConflictError, OperationResult, OperationState, Outcome, Work
+from .models import ConflictError, OperationResult, OperationState, Outcome, PreconditionError, Work
 from .capabilities import capability_matches
 from ..monitor_events import DISPLAY_TABLES
 
@@ -1447,10 +1447,17 @@ class Store:
             self._event(db, "WORK_HANDED_OFF", work_id, {"old": old_principal_id, "new": new_principal_id})
         return self.get_work(work_id)
 
+    @staticmethod
+    def has_unresolved_unknown_claim(db, work_id: str, assignment_epoch: int) -> bool:
+        return db.execute("""SELECT 1 FROM resource_claims c JOIN operations o USING(operation_id)
+            WHERE o.work_id=? AND o.assignment_epoch=? AND o.outcome='UNKNOWN'
+              AND c.unresolved=1 LIMIT 1""", (work_id, assignment_epoch)).fetchone() is not None
+
     def begin_operation(self, *, operation_id: str, work: Work, principal_id: str,
                         request_digest: str, capability: str, target: str,
                         resources: tuple[str, ...], policy_revision: str,
                         background_job: dict[str, Any] | None = None,
+                        require_clear_unknown_claims: bool = False,
                         ) -> tuple[bool, OperationResult]:
         now = time.time()
         with self.transaction() as db:
@@ -1469,6 +1476,9 @@ class Store:
                         operation_created_at=float(existing["created_at"]),
                     )
                 return False, self._row_result(existing, duplicate=True)
+            if require_clear_unknown_claims and self.has_unresolved_unknown_claim(
+                    db, work.work_id, work.assignment_epoch):
+                raise PreconditionError("LOOP_SOLO_RECONCILIATION_REQUIRED")
             if (Path(self.path).resolve().parent.parent / "BCT_MAINTENANCE.PAUSE").is_file():
                 raise ConflictError("MAINTENANCE_ADMISSION_PAUSED")
             db.execute(
@@ -2163,11 +2173,16 @@ class Store:
         )
 
     def record_effect_stage(self, *, operation_id: str, stage: str,
-                            detail: dict[str, Any] | None = None) -> None:
+                            detail: dict[str, Any] | None = None,
+                            require_clear_unknown_claims: bool = False) -> None:
         with self.transaction() as db:
-            if db.execute("SELECT 1 FROM operations WHERE operation_id=?",
-                          (operation_id,)).fetchone() is None:
+            operation = db.execute("SELECT work_id,assignment_epoch FROM operations WHERE operation_id=?",
+                                   (operation_id,)).fetchone()
+            if operation is None:
                 raise KeyError("OPERATION_NOT_FOUND")
+            if require_clear_unknown_claims and self.has_unresolved_unknown_claim(
+                    db, operation["work_id"], operation["assignment_epoch"]):
+                raise PreconditionError("LOOP_SOLO_RECONCILIATION_REQUIRED")
             self._append_effect_stage(db, operation_id=operation_id,
                                       stage=stage, detail=detail or {})
 

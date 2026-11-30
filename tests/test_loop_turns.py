@@ -6,6 +6,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+import os
 import subprocess
 import time
 from unittest.mock import patch
@@ -32,8 +33,8 @@ class FakeRccOperations:
         self.next_error = None
         self.service = None
 
-    def run(self, *, principal, work_id, operation_id, capability, arguments, expected_assignment_epoch):
-        self.calls.append((operation_id, arguments))
+    def run(self, *, principal, work_id, operation_id, capability, arguments, expected_assignment_epoch, require_clear_unknown_claims=False):
+
         work = self.store.get_work(work_id)
         if work.assignment_epoch != expected_assignment_epoch:
             raise AssertionError("operation epoch differs from Loop")
@@ -45,8 +46,9 @@ class FakeRccOperations:
             request_digest=operation_id, capability=capability,
             target=instance if uncertain else arguments["conversation_key"],
             resources=(f"rcc-instance:{instance}:direct-tab:{arguments['tab_id']}",) if uncertain else (),
-            policy_revision="test",
+            policy_revision="test", require_clear_unknown_claims=require_clear_unknown_claims,
         )
+        self.calls.append((operation_id, arguments))
         if not created:
             return receipt
         if arguments["command"] == "send-delayed-message":
@@ -165,7 +167,7 @@ class LoopTurnTests(unittest.TestCase):
         self.store.finish_operation(operation_id=ref, outcome=Outcome.APPLIED, error=None, release_claims=True,
             evidence=evidence or {"kind": "unittest", "status": status,
                 "returncode": 0 if status == "PASS" else 1, "source_head": "a" * 40,
-                "targets": ["checks.Acceptance.test_feature"]})
+                "targets": ["checks.Acceptance.test_feature"], "test_source_paths": ["checks.py"]})
 
     def test_solo_complete_requires_fresh_pass_and_exact_watch(self):
         self.turns.save_plan("loop",1,OWNER,plan_id="solo-plan",expected_revision=0,plan=PLAN)
@@ -216,7 +218,26 @@ class LoopTurnTests(unittest.TestCase):
                     {"kind": "unittest", "targets": [selector], "timeout_s": 10}, ()))
                 self.assertEqual(result.evidence["status"], "PASS")
                 self.assertEqual(result.evidence["source_head"], head)
+                self.assertEqual(result.evidence["test_source_paths"], ["checks.py"])
                 self._solo_test_receipt(ref, "PASS", result.evidence)
+            with tempfile.TemporaryDirectory() as outside:
+                Path(outside, "external_checks.py").write_bytes((root / "checks.py").read_bytes())
+                with patch.dict(os.environ, {"PYTHONPATH": outside}):
+                    external = TestFeature().execute(FeatureRequest("test", str(root),
+                        {"kind": "unittest", "targets": ["external_checks.Acceptance.test_feature"],
+                         "timeout_s": 10}, ()))
+                self.assertEqual(external.evidence["status"], "PASS")
+                self.assertNotIn("source_head", external.evidence)
+                self.assertNotIn("test_source_paths", external.evidence)
+                self._solo_test_receipt("external", "PASS", external.evidence)
+                with self.store.transaction() as db:
+                    db.execute("""UPDATE loop_recipe_objectives SET conditions_json=json_set(
+                        conditions_json,'$.criterion.test_target','external_checks.Acceptance.test_feature')""")
+                with self.assertRaisesRegex(LoopContractError, "LOOP_SOLO_CONDITION_TEST_REQUIRED"):
+                    self.turns.decide("loop", 1, OWNER, decision={**decision, "operation_refs": ["external"]})
+                with self.store.transaction() as db:
+                    db.execute("""UPDATE loop_recipe_objectives SET conditions_json=json_set(
+                        conditions_json,'$.criterion.test_target','checks.Acceptance.test_feature')""")
             self._solo_test_receipt("wrong-head", "PASS")
             for ref in ("unrelated", "wrong-head"):
                 with self.subTest(ref=ref), self.assertRaisesRegex(
@@ -248,6 +269,52 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual(self.ops.calls, calls)
         with self.store._readonly() as db:
             self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM resource_claims")], claims)
+
+    def _create_late_unknown(self):
+        self.store.begin_operation(operation_id="late-unknown", work=self.work, principal_id="owner",
+            request_digest="late", capability="browser", target=OWNER, resources=("late-resource",),
+            policy_revision="test")
+        self.store.finish_operation(operation_id="late-unknown", outcome=Outcome.UNKNOWN,
+                                    error="uncertain", evidence={"fixture": True}, release_claims=False)
+
+    def _late_unknown_snapshot(self):
+        with self.store._readonly() as db:
+            return tuple(tuple(db.execute(
+                f"SELECT * FROM {table} WHERE operation_id='late-unknown'").fetchone())
+                for table in ("operations", "resource_claims"))
+
+    def test_solo_late_unknown_blocks_next_turn_at_observation(self):
+        self.decision(1, OWNER, "continue")
+        self._create_late_unknown()
+        original = self._late_unknown_snapshot()
+        self.reply(1, OWNER, expected_state="BLOCKED")
+        turn = self.turns.status("loop")["turn"]
+        self.assertEqual(turn["turn"], 1)
+        self.assertEqual(turn["response_turn_key"], "assistant-1")
+        self.assertEqual(turn["decision"]["blocked_reason"], "LOOP_SOLO_RECONCILIATION_REQUIRED")
+        self.assertFalse(self.ops.sends)
+        self.assertEqual(self._late_unknown_snapshot(), original)
+
+    def test_solo_late_unknown_after_prearm_blocks_send_admission(self):
+        self.decision(1, OWNER, "continue")
+        self.reply(1, OWNER)
+        original_run = self.ops.run
+        prior = []
+        def race(**kwargs):
+            result = original_run(**kwargs)
+            if kwargs["arguments"]["command"] == "send-delayed-message":
+                self._create_late_unknown()
+                prior.append(self._late_unknown_snapshot())
+            return result
+        self.ops.run = race
+        events = self.runner.run_once()
+        self.assertEqual(events[0]["state"], "LOOP_SOLO_RECONCILIATION_REQUIRED")
+        status = self.turns.status("loop")
+        self.assertEqual(status["turn"]["turn"], 2)
+        self.assertEqual(status["turn"]["state"], "PREPARING")
+        self.assertFalse(self.ops.sends)
+        self.assertNotIn(status["turn"]["send_operation_id"], status["receipts"])
+        self.assertEqual(self._late_unknown_snapshot(), prior[0])
 
     def test_solo_unknown_claim_cannot_trigger_a_another_turn(self):
         self.store.begin_operation(operation_id="original-effect",work=self.work,principal_id="owner",
@@ -569,10 +636,10 @@ class LoopTurnTests(unittest.TestCase):
         self.reply(1, OWNER)
         execute = self.runner._execute
 
-        def crash_before_send(work, operation_id, arguments, *, epoch):
+        def crash_before_send(work, operation_id, arguments, *, epoch, **guards):
             if arguments["command"] == "send-message":
                 raise RuntimeError("exit before send reservation")
-            return execute(work, operation_id, arguments, epoch=epoch)
+            return execute(work, operation_id, arguments, epoch=epoch, **guards)
 
         with patch.object(self.runner, "_execute", side_effect=crash_before_send):
             with self.assertRaisesRegex(RuntimeError, "exit before send reservation"):

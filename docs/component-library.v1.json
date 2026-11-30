@@ -971,6 +971,14 @@
           "symbol": "LoopTurns / LoopTurnRunner"
         },
         {
+          "path": "src/bct/features/tests.py",
+          "symbol": "TestFeature / _executed_sources"
+        },
+        {
+          "path": "src/bct/core/store.py",
+          "symbol": "Store.has_unresolved_unknown_claim"
+        },
+        {
           "path": "src/bct/persistent_loop_runtime.py",
           "symbol": "PersistentLoopCoordinator / persistent_loop_command"
         },

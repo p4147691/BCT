@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from bct import BCT
 from bct.core.models import (
@@ -127,6 +128,34 @@ class CoreTests(unittest.TestCase):
 
     def replace_feature(self, feature):
         self.bct.operations._features[feature.capability] = feature
+
+    def test_unknown_claim_after_reservation_prevents_dispatch(self):
+        feature = CountingFeature()
+        self.replace_feature(feature)
+        operations = self.bct.operations
+        store = operations.store
+        original_begin = operations._begin
+
+        def begin_with_late_unknown(**kwargs):
+            result = original_begin(**kwargs)
+            store.begin_operation(operation_id="late-source", work=store.get_work("work-1"),
+                principal_id="owner", request_digest="late", capability="write", target="other",
+                resources=("counter:other",), policy_revision="test")
+            store.finish_operation(operation_id="late-source", outcome=Outcome.UNKNOWN,
+                                   error="uncertain", evidence={}, release_claims=False)
+            return result
+
+        with patch.object(operations, "_begin", side_effect=begin_with_late_unknown):
+            receipt = operations.run(principal=self.owner, work_id="work-1", operation_id="guarded",
+                capability="write", arguments={}, require_clear_unknown_claims=True)
+        self.assertEqual(receipt.outcome, Outcome.NOT_APPLIED)
+        self.assertEqual(receipt.error, "LOOP_SOLO_RECONCILIATION_REQUIRED")
+        self.assertEqual(feature.calls, 0)
+        with store._readonly() as db:
+            claims = [row[0] for row in db.execute("SELECT operation_id FROM resource_claims WHERE unresolved=1")]
+        self.assertEqual(claims, ["late-source"])
+        journal = store.get_effect_journal_for(operation_id="guarded", work_id="work-1", principal_id="owner")
+        self.assertNotIn("DISPATCH_INTENT", {item["stage"] for item in journal})
 
     def test_recover_already_persisted_receipt_after_unexpected_exception(self):
         # Simulates a lost response after the feature itself atomically committed

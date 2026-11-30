@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from bct.core.models import OperationState, Outcome, Principal
+from bct.core.models import OperationState, Outcome, PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_ledger import LoopRecipeLedger
 from bct.node_recovery import NodeRecoveryLedger, observe_node
@@ -355,12 +355,8 @@ class LoopTurns:
                 self._insert_turn(db, objective, turn=1, actor="MANAGER", delay=recovery_delay)
         return self.status(loop_id)
 
-    @staticmethod
-    def _solo_receipts_clear(db, objective):
-        if db.execute("""SELECT 1 FROM resource_claims c JOIN operations o USING(operation_id)
-                     WHERE o.work_id=? AND o.assignment_epoch=? AND o.outcome='UNKNOWN'
-                       AND c.unresolved=1 LIMIT 1""",
-                     (objective["work_id"],objective["assignment_epoch"])).fetchone():
+    def _solo_receipts_clear(self, db, objective):
+        if self.store.has_unresolved_unknown_claim(db, objective["work_id"], objective["assignment_epoch"]):
             raise LoopContractError("LOOP_SOLO_RECONCILIATION_REQUIRED")
 
     def resume(self, loop_id, turn, conversation_key, instruction):
@@ -567,7 +563,8 @@ class LoopTurns:
                         for ref, (created, evidence) in passed.items():
                             if (isinstance(condition, dict) and created >= watch["created_at"]
                                     and evidence.get("source_head") == condition["source_head"]
-                                    and evidence.get("targets") == [condition["test_target"]]):
+                                    and evidence.get("targets") == [condition["test_target"]]
+                                    and evidence.get("test_source_paths")):
                                 verified_conditions[key] = ref
                                 break
                     if verified_conditions.keys() != conditions.keys():
@@ -642,6 +639,13 @@ class LoopTurns:
                     (json.dumps(supervisor_return_evidence), row["watch_id"],
                      row["watch_operation_id"])).rowcount:
                     raise LoopContractError("LOOP_WATCH_RECEIPT_MISMATCH")
+            if (objective["solo"] and route in {"continue", "wait", "complete"}
+                    and self.store.has_unresolved_unknown_claim(
+                        db, objective["work_id"], objective["assignment_epoch"])):
+                route = "blocked"
+                decision["blocked_reason"] = "LOOP_SOLO_RECONCILIATION_REQUIRED"
+                db.execute("UPDATE loop_recipe_turns SET decision_json=? WHERE watch_id=?",
+                           (json.dumps(decision), row["watch_id"]))
             state = "BLOCKED" if route == "blocked" else "OBSERVED"
             db.execute("""UPDATE loop_recipe_turns SET state=?,due_at=NULL,response_turn_key=?,
                            response_sha256=? WHERE watch_id=?""", (state, turn_key, digest, row["watch_id"]))
@@ -740,11 +744,11 @@ class LoopTurnRunner:
         except KeyError:
             return None
 
-    def _execute(self, work, operation_id, arguments, *, epoch):
+    def _execute(self, work, operation_id, arguments, *, epoch, **guards):
         principal = Principal(work.owner_principal_id, "loop-turn", frozenset({"browser"}))
         return self.service.operations.run(principal=principal, work_id=work.work_id,
                                            operation_id=operation_id, capability="browser",
-                                           arguments=arguments, expected_assignment_epoch=epoch)
+                                           arguments=arguments, expected_assignment_epoch=epoch, **guards)
 
     def run_once(self, *, limit=4):
         events = []
@@ -925,6 +929,10 @@ class LoopTurnRunner:
             return "WATCHING"
         with self.turns.store._readonly() as db:
             self.turns._check_topology(db, objective)
+            if (send_id and objective["solo"] and self.turns.store.has_unresolved_unknown_claim(
+                    db, objective["work_id"], objective["assignment_epoch"])):
+                self.turns.update(row, "PREPARING", 15)
+                return "LOOP_SOLO_RECONCILIATION_REQUIRED"
         NodeRecoveryLedger(self.turns.store).assert_send_allowed(
             work_id=work.work_id, conversation_key=conversation,
         )
@@ -974,9 +982,16 @@ class LoopTurnRunner:
             if any(context.get("watched_" + field) != target[field]
                    for field in ("session_id", "tab_id", "window_id")):
                 raise LoopContractError("LOOP_WATCH_ATTACHMENT_CHANGED")
-            sent = self._execute(work, send_id, {
-                "command": "send-message", **target, "text": message,
-            }, epoch=objective["assignment_epoch"])
+            try:
+                sent = self._execute(work, send_id, {
+                    "command": "send-message", **target, "text": message,
+                }, epoch=objective["assignment_epoch"],
+                    require_clear_unknown_claims=bool(objective["solo"]))
+            except PreconditionError as exc:
+                if str(exc) != "LOOP_SOLO_RECONCILIATION_REQUIRED":
+                    raise
+                self.turns.update(row, "PREPARING", 15)
+                return str(exc)
             if self._check_receipt(row, sent) != "APPLIED":
                 return "SEND_RECEIPT_PENDING_OR_HELD"
         self.turns.update(row, "WATCHING", 0)

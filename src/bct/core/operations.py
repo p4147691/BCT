@@ -388,7 +388,8 @@ class OperationCoordinator:
     def _begin(self, *, principal: Principal, work_id: str, operation_id: str,
                capability: str, arguments: dict[str, Any], approval_ref: str | None,
                background_job: dict[str, Any] | None = None,
-               expected_assignment_epoch: int | None = None):
+               expected_assignment_epoch: int | None = None,
+               require_clear_unknown_claims: bool = False):
         prepare_started = time.perf_counter_ns()
         try:
             feature, work, decision, request, digest, nonce = self._prepare(
@@ -408,6 +409,7 @@ class OperationCoordinator:
                 resources=(() if _is_measurement_only_request(request) else request.resources),
                 policy_revision=decision.policy_revision,
                 background_job=background_job,
+                require_clear_unknown_claims=require_clear_unknown_claims,
             )
         finally:
             trace_stage("claim_reservation", tool_kind=capability,
@@ -471,28 +473,34 @@ class OperationCoordinator:
 
     def run(self, *, principal: Principal, work_id: str, operation_id: str,
             capability: str, arguments: dict[str, Any], approval_ref: str | None = None,
-            expected_assignment_epoch: int | None = None) -> OperationResult:
+            expected_assignment_epoch: int | None = None,
+            require_clear_unknown_claims: bool = False) -> OperationResult:
         feature, request, created, current = self._begin(
             principal=principal, work_id=work_id, operation_id=operation_id,
             capability=capability, arguments=arguments, approval_ref=approval_ref,
             expected_assignment_epoch=expected_assignment_epoch,
+            require_clear_unknown_claims=require_clear_unknown_claims,
         )
         if not created:
             return current
         execute_started = time.perf_counter_ns()
         try:
             return self._execute(feature=feature, request=request, principal=principal,
-                                 work_id=work_id, approval_ref=approval_ref)
+                                 work_id=work_id, approval_ref=approval_ref,
+                                 require_clear_unknown_claims=require_clear_unknown_claims)
         finally:
             trace_stage("execution_and_receipt", tool_kind=capability,
                         elapsed_ms=(time.perf_counter_ns() - execute_started) / 1e6)
 
     def _execute(self, *, feature: Feature, request, principal=None, work_id=None,
-                 approval_ref=None) -> OperationResult:
+                 approval_ref=None, require_clear_unknown_claims=False) -> OperationResult:
         operation_id = request.operation_id
-        self.store.record_effect_stage(operation_id=operation_id, stage="DISPATCH_INTENT")
         feature_started = time.perf_counter_ns()
         try:
+            self.store.record_effect_stage(
+                operation_id=operation_id, stage="DISPATCH_INTENT",
+                require_clear_unknown_claims=require_clear_unknown_claims,
+            )
             if request.capability == "verify":
                 initial_work = self.store.get_work(work_id)
 

@@ -87,7 +87,8 @@ The Manager remains the only member of the Loop project. Save each completion
 condition with a description, its exact unittest selector in 'test_target',
 and the full commit SHA in 'source_head'. Run each selector through 'bct_test'
 from the clean repository root, and supply the fresh receipts in
-'operation_refs'. The stored decision links every condition to the receipt
+'operation_refs'. A completion receipt includes the executed test source paths
+and the commit whose Git blobs match those files. The stored decision links every condition to the receipt
 that verified it. Existing text-only conditions can still be read and used
 for planning, but require a newly bound objective before automatic completion.
 Terminal completion still requires the original Watch to observe the exact
@@ -99,6 +100,7 @@ hour to observe the response. On expiry the run reports
 'MEASUREMENT_UNVERIFIED'. Explicit Manager resume re-arms that same Watch
 for observation, keeping its source, turn and operation IDs. Resume after an
 observed policy stop can start the next turn. Outstanding UNKNOWN claims
-still block resume. Research and documentation can use the planning and
+still block resume, next-turn creation and send admission. The dispatch
+journal checks the same condition before recording dispatch intent. Research and documentation can use the planning and
 observation flow. Automatic completion requires a bound verification test,
 and the same no-progress policy applies.
