@@ -64,8 +64,7 @@ function canonicalMessageUnit(node, role) {
     const semanticUnits = Array.from(node.querySelectorAll(
       `[data-content-search-unit-key$=":${role}"],[data-chatgpt-search-unit-key$=":${role}"]`
     ));
-    if (semanticUnits.length === 1) return semanticUnits[0];
-    return node;
+    if (semanticUnits.length === 1) return canonicalMessageUnit(semanticUnits[0], role);
   }
   const semanticSelector =
     `[data-content-search-unit-key$=":${role}"],[data-chatgpt-search-unit-key$=":${role}"]`;
