@@ -9,6 +9,7 @@ Finished.</div><button data-testid="copy-turn-action-button">Copy</button></div>
 <div id="prompt-textarea" contenteditable="true"></div>
 <script>
 window.chrome={runtime:{id:"isolated-fixture",onMessage:{addListener(fn){window.__rccListener=fn;}}}};
+function loadRelayExecution(){return null;}
 function currentConversationKey(){return "6ae5bc0d-bdd8-83ec-a9fa-5b1a0d959211";}
 async function newChatTextSha256(text){const b=new TextEncoder().encode(text);return [...new Uint8Array(await crypto.subtle.digest("SHA-256",b))].map(x=>x.toString(16).padStart(2,"0")).join("");}
 </script>

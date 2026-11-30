@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "c5928c152dc69c96e6631f818ebb6c5cfbb1a22dc2043c24a4c56e752c48e1a9",
+  "source_fingerprint": "866ca770cc806bf8a3a8daf6bb4311bc3bbaccac5069e2f3554cb2b6412c3381",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "c577d85cf6516cd9e71bdbcb11b5bed519e686f8ae85c1dbc48ebe0921f93c72",
+    "docs/component-library.v1.json": "e8b9995461cfbae36681ea9944a7dd60b71d7f84cd1172b750d336e8a3b24e87",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -60,7 +60,7 @@
     "src/bct/monitor_runtime.py": "f770080d682ee73e75f13f35d8d6f689656d26f4921cf24f0165d503493d3d15",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "1c6fdc3658e57641a5ee7e2fc2cefbbcf6a0c06a256dbc5edad90cc140fea637",
+    "src/bct/persistent_loop_runtime.py": "7ea2adaaa78179c96a54cef62b9fae3c0753603c90da81a2af2afc01cea8e627",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -1490,7 +1490,7 @@
             "symbol": "bct_loop_recipe (official LOOP public adapter)"
           }
         ],
-        "contract": "LOOP saves the original user instruction, direction, and completion conditions. The Watch binds to the exact RCC turn before dispatch. In the connector-compatible solo entry the Manager is the only node. An initial roadmap can be stored atomically with the solo objective before Watch registration. Stages cover original requirements, prerequisite receipts permit ordered work, and the same plan ID carries result-based revisions. Solo decision actions supply an explicit continuation or completion route. Invalid input identifies the field and expected shape. Completion checks each original requirement and its pinned executed test receipt. Supervised and legacy plans remain readable and retain their existing completion rules.",
+        "contract": "LOOP saves the original user instruction, direction, and completion conditions. The Watch binds to the exact RCC turn before dispatch. Source diagnostics distinguish absent turn keys or counts from duplicate user turns. In the connector-compatible solo entry the Manager is the only node. An initial roadmap can be stored atomically with the solo objective before Watch registration. Stages cover original requirements, prerequisite receipts permit ordered work, and the same plan ID carries result-based revisions. Solo decision actions supply an explicit continuation or completion route. Invalid input identifies the field and expected shape. Completion checks each original requirement and its pinned executed test receipt. Supervised and legacy plans remain readable and retain their existing completion rules.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",

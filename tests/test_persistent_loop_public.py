@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 import tempfile
@@ -14,8 +16,9 @@ from bct.core.models import Work
 from bct.core.store import Store
 from bct.mcp_server import build_mcp
 from bct.persistent_loop_runtime import PersistentLoopCoordinator
-from bct.loop_turns import LoopTurnRunner
-from bct.send_delayed_message import _rcc_submitted_text_sha256
+from bct.loop_turns import LoopTurnRunner, LoopTurns
+from bct.send_delayed_message import SendDelayedMessageService, _rcc_submitted_text_sha256
+from test_loop_turns import FakeRccOperations
 from test_loop_self_dispatch import snapshot as loop_snapshot
 
 
@@ -47,8 +50,8 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "state.sqlite")
             store.create_work(Work(
-                "loop-public-work", "persistent loop", (),
-                frozenset({"browser", "conversation_network_update"}), "bct-mcp-local",
+                "loop-public-work", "persistent loop", (directory,),
+                frozenset({"browser", "conversation_network_update", "test"}), "bct-mcp-local",
             ))
             # Tool execution can occur between generation signals. The exact
             # RCC turn proof, rather than the sampled BUSY bit, must select A.
@@ -69,11 +72,27 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             }
 
             if connector:
+                repo = Path(directory) / "verification"
+                repo.mkdir()
+                (repo / "checks.py").write_text(
+                    "import unittest\nfrom pathlib import Path\n"
+                    "class Result(unittest.TestCase):\n"
+                    "    def test_result(self):\n"
+                    "        self.assertEqual(Path('../summary.txt').read_text(), 'Weekly totals\\nTotal: 17')\n",
+                    encoding="utf8",
+                )
+                def git(*args):
+                    return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+                git("init", "-q")
+                git("add", "checks.py")
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "verification")
+                source_head = git("rev-parse", "HEAD")
                 arguments.pop("solo")
                 arguments.pop("completion_conditions")
                 arguments.update(action="start_solo", plan={"completion_conditions": {
                     "result": {"description": "Result independently verified.",
-                               "test_target": "checks.test_result", "source_head": "a" * 40}
+                               "test_target": "checks.Result.test_result", "source_head": source_head}
                 }, "initial_plan": {
                     "plan_id": "report", "active_stage_id": "verify",
                     "stages": [{"id": "verify", "depends_on": [], "goal": "Verify the requested result",
@@ -108,6 +127,21 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     "instruction_text": ("[$bct-control](app://asdk_app_6ac3a06ea58c819195b90feb131b6da5) "
                                          + prompt),
                 })).structured_content
+                if connector:
+                    for evidence, reason in (
+                        ({"latestUserTurnKey": ""}, "LOOP_START_SOURCE_TURN_KEY_UNAVAILABLE"),
+                        ({"latestUserTextOccurrenceCount": None}, "LOOP_START_SOURCE_OCCURRENCE_UNAVAILABLE"),
+                        ({"latestUserTextOccurrenceCount": 2}, "LOOP_START_SOURCE_NOT_UNIQUE"),
+                    ):
+                        with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
+                                   return_value={**observed, **evidence}):
+                            bad = (await server.call_tool("bct_loop_recipe", {
+                                "action": "prepare_solo", "work_id": arguments["work_id"],
+                                "instruction_text": prompt,
+                            })).structured_content
+                        self.assertEqual(bad["reason"], reason)
+                        self.assertEqual(bad["source_observation"]["phase"], "prepare")
+                        self.assertEqual(bad["source_observation"]["rejected_matches"][0]["conversation_key"], MANAGER)
                 self.assertEqual(prepared.get("status"), "PREPARED", prepared)
                 self.assertEqual(prepared["effects"], "NONE_READ_ONLY")
                 self.assertEqual(prepared["manager"]["conversation_key"], MANAGER)
@@ -190,8 +224,15 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         **turn_args, "action": "decide_continue", "turn_decision": decision,
                     })).structured_content
                     self.assertEqual(pending["reason"], "LOOP_TURN_PREPARING")
-                    with store.transaction() as db:
-                        db.execute("UPDATE loop_recipe_turns SET state='WATCHING' WHERE loop_id=?", (lid,))
+                    fake = FakeRccOperations(store)
+                    service = SendDelayedMessageService(store=store, operations=fake, browser_feature=SimpleNamespace())
+                    fake.service = service
+                    service._activity_for = lambda _: {}
+                    current = {**observed, "responseTurnCount": 0, "generating": True}
+                    service.latest = lambda **_: current
+                    fake.baselines[MANAGER] = current
+                    runner = LoopTurnRunner(service, LoopTurns(store), lambda: {"monitor": monitor})
+                    self.assertEqual(runner.register_initial_watch(lid, prepared["manager"]), "WATCHING")
                     no_pass = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_complete",
                         "turn_decision": {"result": "claimed", "condition_evidence": {"result": "said so"}},
@@ -203,6 +244,54 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(stored["turn"]["decision"]["route"], "continue")
                     self.assertEqual(stored["turn"]["decision"]["plan"], {"plan_id": "report", "revision": 1})
                     self.assertIsNone(stored["turn"]["send_operation_id"])
+                    def observe(turn, user_key, text):
+                        body = f"reply {turn}"
+                        sha = _rcc_submitted_text_sha256(text)
+                        current.update(ok=True, conversationKey=MANAGER, latestUserTurnKey=user_key,
+                            latestUserSha256=sha, latestUserTextOccurrenceCount=1,
+                            responseSourceUserTurnKey=user_key, responseSourceUserSha256=sha,
+                            responseSourceUserTextOccurrenceCount=1, responseTurnCount=1,
+                            generating=False, terminal=True, inputReady=True, observationState="TERMINAL",
+                            responseTurnKey=f"assistant-{turn}", responseText=body,
+                            responseSha256=hashlib.sha256(body.encode()).hexdigest())
+                        self.assertEqual(runner.run_once()[0]["state"], "OBSERVED")
+
+                    observe(1, observed["latestUserTurnKey"], source)
+                    self.assertEqual(runner.run_once()[0]["state"], "WATCHING")
+                    outgoing = fake.sends[MANAGER]
+                    args2 = {**turn_args, "turn": 2}
+                    roadmap = start["plan"]["initial_plan"]
+                    revision = {**roadmap, "revision": {"observed": "current.txt was absent",
+                        "next_action": "Use the confirmed alternate input", "response_turn_key": "assistant-1"}}
+                    revised = (await server.call_tool("bct_loop_recipe", {
+                        **args2, "action": "save_plan", "plan_id": "report",
+                        "expected_revision": 1, "plan": revision,
+                    })).structured_content
+                    self.assertEqual(revised["plan"]["revision"], 2, revised)
+                    self.assertEqual(revised["turn"]["conversation_key"], MANAGER)
+                    from bct.features.tests import TestFeature
+                    (Path(directory) / "summary.txt").write_text("Weekly totals\nTotal: 17", encoding="utf8")
+                    work = store.get_work(arguments["work_id"])
+                    feature = TestFeature()
+                    request = feature.prepare(work=work, arguments={"cwd": str(repo), "kind": "unittest",
+                        "targets": ["checks.Result.test_result"]})
+                    store.begin_operation(operation_id="test-result", work=work, principal_id=work.owner_principal_id,
+                        request_digest="test-result", capability="test", target=request.target,
+                        resources=(), policy_revision="test")
+                    result = feature.execute(request)
+                    self.assertEqual(result.evidence["status"], "PASS", result)
+                    store.finish_operation(operation_id="test-result", outcome=result.outcome,
+                        evidence=result.evidence, error=None, release_claims=True)
+                    accepted = (await server.call_tool("bct_loop_recipe", {
+                        **args2, "action": "decide_complete", "turn_decision": {"result": "Summary verified",
+                            "condition_evidence": {"result": "summary.txt"}, "operation_refs": ["test-result"]},
+                    })).structured_content
+                    self.assertEqual(accepted["turn"]["decision"]["route"], "complete", accepted)
+                    observe(2, "user-2", outgoing)
+                    done = (await server.call_tool("bct_loop_recipe", {"action": "status", "loop_id": lid})).structured_content
+                    self.assertEqual(done["objective"]["run_state"], "COMPLETED", done)
+                    self.assertEqual(done["objective"]["completion"]["verified_conditions"], {"result": "test-result"})
+                    self.assertEqual(done["turn"]["response_turn_key"], "assistant-2")
                 topology.assert_awaited_once()
 
     async def test_public_entry_outlines_starts_and_reads_durable_context(self):

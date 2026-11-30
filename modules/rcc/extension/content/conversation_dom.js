@@ -67,10 +67,13 @@ function canonicalMessageUnit(node, role) {
     if (semanticUnits.length === 1) return semanticUnits[0];
     return node;
   }
-  const unit = node.matches('[data-content-search-unit-key]') ? node : node.closest('[data-content-search-unit-key]');
+  const semanticSelector =
+    `[data-content-search-unit-key$=":${role}"],[data-chatgpt-search-unit-key$=":${role}"]`;
+  const unit = node.closest(semanticSelector);
   if (unit) return unit;
-  if (role === 'assistant') return node.closest('[data-chatgpt-search-unit-key]') || node;
-  return node.closest('[data-user-message-bubble="true"]') || node;
+  if (role === 'assistant') return node;
+  return node.closest('[data-message-author-role="user"]')
+    || node.closest('[data-user-message-bubble="true"]') || node;
 }
 
 
@@ -91,7 +94,7 @@ function messageUnitRole(node) {
 function getMessageUnits(role, root = document) {
   const selectors = role === 'assistant'
     ? ['[data-message-author-role="assistant"]', '[data-content-search-unit-key$=":assistant"]', '[data-chatgpt-search-unit-key$=":assistant"]', '[data-markdown-text-style="assistant-message"]']
-    : ['[data-message-author-role="user"]', '[data-content-search-unit-key$=":user"]', '[data-user-message-bubble="true"]'];
+    : ['[data-message-author-role="user"]', '[data-content-search-unit-key$=":user"]', '[data-chatgpt-search-unit-key$=":user"]', '[data-user-message-bubble="true"]'];
   const seen = new Set();
   const units = [];
   // A single selector-list query preserves DOM order. Traversing selectors

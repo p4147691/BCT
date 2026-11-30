@@ -146,7 +146,7 @@ class PersistentLoopCoordinator:
         candidates = (instruction, body, "BCT Control " + body, rendered,
                       "BCT Control " + rendered, paragraphs, "BCT Control " + paragraphs)
         texts = {_rcc_submitted_text_sha256(value): value for value in candidates}
-        outcomes = set()
+        rejections = []
 
         def read(key):
             try:
@@ -161,14 +161,23 @@ class PersistentLoopCoordinator:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
             source = texts.get(observed.get("latestUserSha256"))
             if source:
-                if observed.get("completedLatestUserTurnKey"):
-                    outcomes.add("LOOP_START_SOURCE_ALREADY_COMPLETED")
-                    return None
-                if (not observed.get("latestUserTurnKey")
-                        or observed.get("latestUserTextOccurrenceCount") != 1):
-                    outcomes.add("LOOP_START_SOURCE_NOT_UNIQUE")
-                    return None
-                return target, source, observed["latestUserTurnKey"]
+                turn_key = observed.get("latestUserTurnKey")
+                count = observed.get("latestUserTextOccurrenceCount")
+                completed = observed.get("completedLatestUserTurnKey")
+                if completed:
+                    reason = "LOOP_START_SOURCE_ALREADY_COMPLETED"
+                elif not isinstance(turn_key, str) or not turn_key.strip():
+                    reason = "LOOP_START_SOURCE_TURN_KEY_UNAVAILABLE"
+                elif type(count) is not int or count < 1:
+                    reason = "LOOP_START_SOURCE_OCCURRENCE_UNAVAILABLE"
+                elif count != 1:
+                    reason = "LOOP_START_SOURCE_NOT_UNIQUE"
+                else:
+                    return target, source, turn_key
+                rejections.append({"reason": reason, "conversation_key": key,
+                                   "latest_user_turn_key": turn_key if isinstance(turn_key, str) else None,
+                                   "matching_user_units": count if type(count) is int else None,
+                                   "completed_latest_user_turn_key": completed if isinstance(completed, str) else None})
             return None
 
         def read_candidates():
@@ -176,11 +185,13 @@ class PersistentLoopCoordinator:
             return [match for key in sorted(keys) if (match := read(key))]
 
         matches = await asyncio.to_thread(read_candidates)
-        if len(matches) != 1:
-            if not matches and len(outcomes) == 1:
-                raise LoopContractError(outcomes.pop())
-            reason = "LOOP_START_SOURCE_AMBIGUOUS" if matches else "LOOP_START_SOURCE_NOT_FOUND"
-            raise LoopContractError(reason)
+        if len(matches) != 1 or rejections:
+            reasons = {item["reason"] for item in rejections}
+            if not matches and len(reasons) == 1:
+                reason = reasons.pop()
+            else:
+                reason = "LOOP_START_SOURCE_AMBIGUOUS" if matches or rejections else "LOOP_START_SOURCE_NOT_FOUND"
+            raise LoopSourceError(reason, rejections, len(matches))
         return matches[0]
 
     async def prepare_start(self, *, work_id, instruction, solo=False):
@@ -785,6 +796,12 @@ class PersistentLoopCoordinator:
                 "watch_state": state, "effects": "NONE_READ_ONLY"}
 
 
+class LoopSourceError(LoopContractError):
+    def __init__(self, reason, rejections, accepted_count):
+        super().__init__(reason)
+        self.diagnostics = {"rejected_matches": rejections, "accepted_count": accepted_count}
+
+
 class LoopInputError(LoopContractError):
     def __init__(self, reason, field, expected, received):
         super().__init__(reason)
@@ -1057,6 +1074,8 @@ async def persistent_loop_command(
     except (LoopContractError, KeyError, ValueError) as exc:
         reason = str(exc)
         result = {"status": "INVALID_REQUEST", "reason": reason, "effects": "NONE"}
+        if isinstance(exc, LoopSourceError):
+            result["source_observation"] = {"phase": action, **exc.diagnostics}
         if isinstance(exc, LoopInputError):
             result["input_error"] = exc.input_error
         if action in {"start", "save_plan", "decide", "decide_continue", "decide_complete"}:

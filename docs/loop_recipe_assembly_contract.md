@@ -120,6 +120,12 @@ supplies the route. Existing `decide` callers include `turn_decision.route`.
 Invalid start conditions and decision fields report `input_error.field`,
 `expected` and `received_type` without echoing submitted values.
 
+RCC counts a semantic user unit and its nested bubble once. Separate DOM
+turns with the same rendered text remain ambiguous. If the source matches
+the request but cannot be bound, `source_observation` reports the prepare
+or start phase, latest turn key, occurrence count and completion marker
+when available. Preserve the original request and do not resend it.
+
 ### Manager-only software verification (opt-in)
 
 For ordinary software implementation and testing, call 'bct_loop_recipe'

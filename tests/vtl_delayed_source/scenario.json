@@ -14,12 +14,12 @@
     },
     {
       "type": "assertJs",
-      "expression": "window.__testPromise.then(r => r.ok === true && r.responseTurnKey === 'current-assistant-turn' && r.responseSourceUserTurnKey === 'current-user-turn' && r.latestUserTurnKey === 'current-user-turn' && r.responseSourceUserSha256 === r.latestUserSha256 && r.terminal === true && r.inputReady === true && r.responseTurnCount === 2)",
+      "expression": "window.__testPromise.then(r => { if (!(r.ok === true && r.responseTurnKey === 'current-assistant-turn' && r.responseSourceUserTurnKey === 'u1:user' && r.latestUserTurnKey === 'u1:user' && r.responseSourceUserSha256 === r.latestUserSha256 && r.terminal === true && r.inputReady === true && r.responseTurnCount === 2)) throw Error(JSON.stringify(r)); return true; })",
       "message": "RCC did not bind newest Assistant to exact preceding user turn"
     },
     {
       "type": "assertJs",
-      "expression": "window.__testNegative().then(r => r.ok === true && r.responseTurnKey === 'current-assistant-turn' && r.responseSourceUserTurnKey === 'current-user-turn' && r.latestUserTurnKey === 'unrelated-followup-user-turn' && r.latestUserSha256 !== r.responseSourceUserSha256)",
+      "expression": "window.__testNegative().then(r => r.ok === true && r.responseTurnKey === 'current-assistant-turn' && r.responseSourceUserTurnKey === 'u1:user' && r.latestUserTurnKey === 'u2:user' && r.latestUserSha256 !== r.responseSourceUserSha256)",
       "message": "RCC must detect later unrelated user turn instead of accepting previous Assistant reply"
     },
     {
@@ -28,7 +28,12 @@
     },
     {
       "type": "assertJs",
-      "expression": "(async()=>{document.querySelector('[data-turn-key=\"current-user-turn\"]').setAttribute('data-turn-key','fallback-turn-4');document.querySelector('[data-turn-key=\"current-assistant-turn\"]').setAttribute('data-turn-key','fallback-turn-4');const r=await window.__rccRead();return r.ok===true && r.latestUserTurnKey==='fallback-turn-4' && r.responseSourceUserTurnKey==='fallback-turn-4' && r.latestUserTextOccurrenceCount===1 && r.responseSourceUserTextOccurrenceCount===1;})()",
+      "expression": "(async()=>{const unit=document.querySelector('[data-content-search-unit-key=\"u1:user\"]');unit.removeAttribute('data-content-search-unit-key');unit.setAttribute('data-chatgpt-search-unit-key','u1:user');const r=await window.__rccRead();return r.ok===true && r.latestUserTurnKey==='u1:user' && r.latestUserTextOccurrenceCount===1 && r.responseSourceUserTextOccurrenceCount===1;})()",
+      "message": "A semantic ChatGPT user unit and its nested bubble are one user turn"
+    },
+    {
+      "type": "assertJs",
+      "expression": "(async()=>{document.querySelector('[data-turn-key=\"current-user-turn\"]').setAttribute('data-turn-key','fallback-turn-4');document.querySelector('[data-turn-key=\"current-assistant-turn\"]').setAttribute('data-turn-key','fallback-turn-4');document.querySelector('[data-chatgpt-search-unit-key]').removeAttribute('data-chatgpt-search-unit-key');const r=await window.__rccRead();return r.ok===true && r.latestUserTurnKey==='fallback-turn-4' && r.responseSourceUserTurnKey==='fallback-turn-4' && r.latestUserTextOccurrenceCount===1 && r.responseSourceUserTextOccurrenceCount===1;})()",
       "message": "Fallback-turn must be accepted only when the user text is unique"
     },
     {
