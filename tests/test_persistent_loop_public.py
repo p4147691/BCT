@@ -174,7 +174,9 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         ("decide", {"route": [], "result": "read input"}, "turn_decision.route"),
                         ("decide_continue", {"route": "complete"}, "turn_decision.route"),
                         ("decide_continue", {"result": "read input"}, "turn_decision.next_instruction"),
-                        ("decide_complete", {"result": "verified", "operation_refs": "test-id"},
+                        ("decide_complete", {"result": "verified"}, "turn_decision.condition_evidence"),
+                        ("decide_complete", {"result": "verified", "condition_evidence": {"result": "report"},
+                                             "operation_refs": "test-id"},
                          "turn_decision.operation_refs"),
                     ):
                         bad = (await server.call_tool("bct_loop_recipe", {

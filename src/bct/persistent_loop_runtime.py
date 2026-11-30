@@ -844,8 +844,9 @@ def _public_decision(value, action):
         if not isinstance(text, str) or not text.strip() or len(text) > limit:
             raise LoopInputError(reason, f"turn_decision.{field}", f"nonempty text up to {limit} characters", text)
     evidence = value.get("condition_evidence")
-    if evidence is not None and (not isinstance(evidence, dict) or len(evidence) > 64
-            or any(not isinstance(v, str) or not v.strip() or len(v) > 2000 for v in evidence.values())):
+    if ((alias == "complete" and not evidence)
+            or evidence is not None and (not isinstance(evidence, dict) or len(evidence) > 64
+            or any(not isinstance(v, str) or not v.strip() or len(v) > 2000 for v in evidence.values()))):
         raise LoopInputError(reason, "turn_decision.condition_evidence",
                              "object mapping up to 64 original requirement IDs to nonempty evidence text", evidence)
     refs = value.get("operation_refs")

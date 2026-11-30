@@ -401,7 +401,8 @@ class LoopTurns:
                 "to its deliverable and acceptance; check material uncertainty first. Use the same plan_id "
                 "on later turns. Save revision.observed, revision.next_action and operation_refs or the "
                 "prior response_turn_key. Failed observations are valid revision evidence. Include APPLIED "
-                "stage_evidence before advancing past a dependency. Complete with a result or artifact for "
+                "stage_evidence before advancing past a dependency. Call decide_continue with turn_decision.result, "
+                "next_instruction and operation_refs. Call decide_complete with a result or artifact for "
                 "each original requirement in condition_evidence and its exact passing test receipt."
             )
         if plan:
@@ -1105,7 +1106,7 @@ class LoopTurnRunner:
                 "completion conditions with the previous turn's result and receipts. "
                 "Follow planning_guidance from status. Keep the same plan_id across turns for "
                 "the same deliverable. Execute an actionable step, compare the actual output to "
-                "the plan, and save turn_review in action='decide' before ending your response. "
+                "the plan, and save a decision following planning_guidance before ending your response. "
                 "For save_plan and decide, supply the current turn and your conversation key "
                 "from status. If the turn is still PREPARING, reread status once it is WATCHING.\n\n"
                 + row["instruction"]
