@@ -21,7 +21,7 @@ from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
-from bct.loop_turns import LoopTurnRunner, LoopTurns
+from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, LoopTurnRunner, LoopTurns
 from bct.send_delayed_message import SendDelayedMessageService, _rcc_submitted_text_sha256
 
 
@@ -821,13 +821,33 @@ async def persistent_loop_command(
     commands = coordinator.commands
     turns = LoopTurns(runtime.bct.store)
     try:
+        if action == "prepare_solo":
+            action, solo = "prepare", True
+        if action == "start_solo":
+            if not isinstance(plan, dict) or not isinstance(plan.get("completion_conditions"), dict):
+                raise LoopContractError("LOOP_SOLO_START_CONDITIONS_REQUIRED")
+            conditions = plan["completion_conditions"]
+            if completion_conditions is not None or any(not isinstance(item, dict) for item in conditions.values()):
+                raise LoopContractError("LOOP_SOLO_START_CONDITIONS_REQUIRED")
+            completion_conditions = {
+                key: {**item, "planning_protocol": EVIDENCE_PLAN_PROTOCOL}
+                for key, item in conditions.items()
+            }
+            action, solo = "start", True
         if action == "outline":
             return {
                 "status": "OK", "effects": "NONE_READ_ONLY",
                 "actions": [
-                    "prepare", "discover_supervisor", "prepare_supervisor", "start", "topology",
+                    "prepare_solo", "start_solo", "prepare", "discover_supervisor", "prepare_supervisor", "start", "topology",
                     "arm", "status", "save_plan", "record_progress", "decide", "resume",
                 ],
+                "solo": {
+                    "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work.",
+                    "start": "Use action=start_solo with its entry_context_id and plan.completion_conditions. "
+                             "Give each original requirement an ID, description, exact test_target and source_head. "
+                             "Omit manager, supervisor and topology IDs. Read status before executing.",
+                    "planner": EVIDENCE_PLAN_PROTOCOL,
+                },
                 "manager_decisions": ["continue", "wait", "handoff", "blocked", "complete"],
                 "supervisor_decisions": ["continue", "wait", "return", "blocked"],
                 "sequence": [

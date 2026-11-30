@@ -20,6 +20,7 @@ _ID = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 _UNCONFIRMED_SEND = "RCC_HOST_OUTCOME_UNVERIFIED:UNKNOWN:RELAY_EXACT_USER_TURN_NOT_CONFIRMED"
 
 _SOLO_OBSERVATION_SECONDS = 3600
+EVIDENCE_PLAN_PROTOCOL = "evidence-v1"
 
 _PLAN_FIELDS = ("remaining", "steps", "verification", "reason")
 _EXECUTION_PLAN_FIELDS = ("target", "inputs", "deliverables", "dependencies", "blockers")
@@ -70,6 +71,58 @@ def _plan_roadmap(plan):
     if not isinstance(active, str) or active not in seen:
         raise LoopContractError("LOOP_PLAN_ACTIVE_STAGE_INVALID")
     return {"stages": saved, "active_stage_id": active}
+
+
+def _uses_evidence_plan(conditions):
+    return bool(conditions) and all(
+        isinstance(condition, dict) and condition.get("planning_protocol") == EVIDENCE_PLAN_PROTOCOL
+        for condition in conditions.values()
+    )
+
+
+def _plan_refs(value, *, required=True):
+    if (not isinstance(value, list) or len(value) > 32 or (required and not value)
+            or any(not isinstance(ref, str) or not _ID.fullmatch(ref) for ref in value)
+            or len(set(value)) != len(value)):
+        raise LoopContractError("LOOP_PLAN_EVIDENCE_REFS_INVALID")
+    return value
+
+
+def _evidence_plan(value, conditions):
+    roadmap = _plan_roadmap(value)
+    covered = set()
+    for raw, stage in zip(value["stages"], roadmap["stages"]):
+        keys = raw.get("requirements")
+        if (not isinstance(keys, list) or not keys
+                or any(not isinstance(key, str) or key not in conditions for key in keys)
+                or len(set(keys)) != len(keys)):
+            raise LoopContractError("LOOP_PLAN_STAGE_REQUIREMENTS_INVALID")
+        stage["requirements"] = keys
+        covered.update(keys)
+    if covered != conditions.keys():
+        raise LoopContractError("LOOP_PLAN_REQUIREMENTS_INCOMPLETE")
+    proof = value.get("stage_evidence", {})
+    ids = {stage["id"] for stage in roadmap["stages"]}
+    if not isinstance(proof, dict) or not proof.keys() <= ids:
+        raise LoopContractError("LOOP_PLAN_STAGE_EVIDENCE_INVALID")
+    for stage in roadmap["stages"]:
+        if ((stage["id"] == roadmap["active_stage_id"] or stage["id"] in proof)
+                and not set(stage["depends_on"]) <= proof.keys()):
+            raise LoopContractError("LOOP_PLAN_PREREQUISITE_EVIDENCE_REQUIRED")
+    roadmap["stage_evidence"] = {key: _plan_refs(refs) for key, refs in proof.items()}
+    roadmap["protocol"] = EVIDENCE_PLAN_PROTOCOL
+    if "revision" in value:
+        revision = value["revision"]
+        if not isinstance(revision, dict):
+            raise LoopContractError("LOOP_PLAN_REVISION_EVIDENCE_REQUIRED")
+        roadmap["revision"] = {
+            "observed": _text(revision.get("observed"), 2000),
+            "next_action": _text(revision.get("next_action"), 2000),
+            "operation_refs": _plan_refs(revision.get("operation_refs", []), required=False),
+            "response_turn_key": _text(revision["response_turn_key"], 256)
+            if revision.get("response_turn_key") else "",
+        }
+    return roadmap
 
 
 class LoopTurns:
@@ -179,7 +232,10 @@ class LoopTurns:
             if not isinstance(value, dict):
                 normalized[key] = _text(value, 2000)
                 continue
-            if value.keys() != {"description", "test_target", "source_head"}:
+            fields = {"description", "test_target", "source_head"}
+            protocol = value.get("planning_protocol")
+            if (value.keys() != fields and
+                    (value.keys() != fields | {"planning_protocol"} or protocol != EVIDENCE_PLAN_PROTOCOL)):
                 raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
             target = _text(value["test_target"], 512)
             head = _text(value["source_head"], 64)
@@ -188,6 +244,8 @@ class LoopTurns:
                 raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
             normalized[key] = {"description": _text(value["description"], 2000),
                                "test_target": target, "source_head": head}
+            if protocol:
+                normalized[key]["planning_protocol"] = protocol
         conditions_json = json.dumps(normalized, sort_keys=True)
         return overall_plan, conditions_json
 
@@ -257,6 +315,16 @@ class LoopTurns:
                             receipts[operation_id] = dict(receipt)
                             if operation_id == item["send_operation_id"] and item_context.get("loop_observed_send"):
                                 receipts[operation_id]["reconciliation"] = item_context["loop_observed_send"]
+            if prior and prior["decision_json"] and _uses_evidence_plan(json.loads(objective["conditions_json"])):
+                refs = json.loads(prior["decision_json"]).get("operation_refs", [])
+                for ref in refs:
+                    receipt = db.execute("""SELECT operation_id,capability,target,state,outcome,error
+                        FROM operations WHERE operation_id=? AND work_id=? AND principal_id=?
+                          AND assignment_epoch=?""",
+                        (ref, objective["work_id"], objective["owner_principal_id"],
+                         objective["assignment_epoch"])).fetchone()
+                    if receipt and ref not in receipts:
+                        receipts[ref] = dict(receipt)
             recovery = None
             if turn:
                 watched = db.execute("""SELECT context_json FROM delayed_send_watches
@@ -284,6 +352,11 @@ class LoopTurns:
                             )
         objective["completion_conditions"] = json.loads(objective.pop("conditions_json"))
         objective["completion"] = json.loads(objective.pop("completion_json") or "null")
+        if _uses_evidence_plan(objective["completion_conditions"]):
+            verified = (objective["completion"] or {}).get("verified_conditions", {})
+            objective["remaining_requirements"] = [
+                key for key in objective["completion_conditions"] if key not in verified
+            ]
         result = {"status": "OK", "objective": objective, "turn": self._turn_view(turn),
                   "planning_guidance": (_PLAN_GUIDANCE + " This Loop is solo. Do not hand off or create another node. "
                       "For each completion condition save description, test_target and source_head. "
@@ -295,6 +368,16 @@ class LoopTurns:
                   "previous_plan_progress": dict(previous_progress) if previous_progress else None,
                   "receipts": receipts,
                   "node_recovery": recovery, "supervisor_return_evidence": supervisor_return_evidence}
+        if _uses_evidence_plan(objective["completion_conditions"]):
+            result["planning_guidance"] = (
+                "Read the original request, requirements and prior receipts. Before work, save one "
+                "stage for a small request or ordered stages when needed. Link each stage's requirements "
+                "to its deliverable and acceptance; check material uncertainty first. Use the same plan_id "
+                "on later turns. Save revision.observed, revision.next_action and operation_refs or the "
+                "prior response_turn_key. Failed observations are valid revision evidence. Include APPLIED "
+                "stage_evidence before advancing past a dependency. Complete with a result or artifact for "
+                "each original requirement in condition_evidence and its exact passing test receipt."
+            )
         if plan:
             result["plan"]["plan"] = json.loads(result["plan"].pop("plan_json"))
         return result
@@ -414,13 +497,19 @@ class LoopTurns:
     def save_plan(self, loop_id, turn, conversation_key, *, plan_id, expected_revision, plan):
         if not _ID.fullmatch(plan_id) or not isinstance(plan, dict):
             raise LoopContractError("LOOP_DETAIL_PLAN_REQUIRED")
-        fields = _PLAN_FIELDS
-        roadmap = _plan_roadmap(plan) if "stages" in plan or "active_stage_id" in plan else {}
-        if roadmap or any(key in plan for key in _EXECUTION_PLAN_FIELDS):
-            fields += _EXECUTION_PLAN_FIELDS
-        plan = {key: _text(plan.get(key), 12000 if key in _PLAN_FIELDS else 4000) for key in fields} | roadmap
         with self.store.transaction() as db:
-            _, current = self._working_turn(db, loop_id, turn, conversation_key)
+            objective, current = self._working_turn(db, loop_id, turn, conversation_key)
+            conditions = json.loads(objective["conditions_json"])
+            if _uses_evidence_plan(conditions):
+                plan = _evidence_plan(plan, conditions)
+                self._check_plan_evidence(db, objective, current, plan_id, plan)
+            else:
+                fields = _PLAN_FIELDS
+                roadmap = _plan_roadmap(plan) if "stages" in plan or "active_stage_id" in plan else {}
+                if roadmap or any(key in plan for key in _EXECUTION_PLAN_FIELDS):
+                    fields += _EXECUTION_PLAN_FIELDS
+                plan = {key: _text(plan.get(key), 12000 if key in _PLAN_FIELDS else 4000)
+                        for key in fields} | roadmap
             previous = db.execute("""SELECT actor,revision,plan_json FROM loop_recipe_detail_plans
                 WHERE loop_id=? AND plan_id=? ORDER BY revision DESC LIMIT 1""",
                 (loop_id, plan_id)).fetchone()
@@ -434,6 +523,41 @@ class LoopTurns:
             db.execute("INSERT INTO loop_recipe_detail_plans VALUES(?,?,?,?,?,?)",
                        (loop_id, plan_id, expected_revision + 1, turn, current["actor"], json.dumps(plan)))
         return self.status(loop_id)
+
+    @staticmethod
+    def _check_plan_evidence(db, objective, current, plan_id, plan):
+        def receipt(ref):
+            row = db.execute("""SELECT outcome,created_at FROM operations WHERE operation_id=?
+                AND work_id=? AND principal_id=? AND assignment_epoch=? AND state='FINISHED'""",
+                (ref, objective["work_id"], objective["owner_principal_id"],
+                 objective["assignment_epoch"])).fetchone()
+            if row is None:
+                raise LoopContractError("LOOP_PLAN_EVIDENCE_RECEIPT_REQUIRED")
+            return row
+
+        stage_receipts = {ref: receipt(ref) for refs in plan["stage_evidence"].values() for ref in refs}
+        if any(item["outcome"] != "APPLIED" for item in stage_receipts.values()):
+            raise LoopContractError("LOOP_PLAN_STAGE_EVIDENCE_NOT_APPLIED")
+        prior = db.execute("""SELECT plan_id FROM loop_recipe_detail_plans WHERE loop_id=?
+            AND actor=? AND turn<=? ORDER BY turn DESC, revision DESC LIMIT 1""",
+            (objective["loop_id"], current["actor"], current["turn"])).fetchone()
+        if prior and prior["plan_id"] != plan_id:
+            raise LoopContractError("LOOP_PLAN_HISTORY_ID_REQUIRED")
+        if current["turn"] == 1 and "revision" not in plan:
+            return
+        revision = plan.get("revision")
+        if not revision:
+            raise LoopContractError("LOOP_PLAN_REVISION_EVIDENCE_REQUIRED")
+        source = db.execute("""SELECT t.response_turn_key,o.created_at FROM loop_recipe_turns t
+            LEFT JOIN operations o ON o.operation_id=t.watch_operation_id
+            WHERE t.loop_id=? AND t.turn=?""",
+            (objective["loop_id"], current["source_turn"] or current["turn"])).fetchone()
+        rows = [receipt(ref) for ref in revision["operation_refs"]]
+        if (source is None or source["created_at"] is None
+                or any(row["created_at"] < source["created_at"] for row in rows)
+                or (revision["response_turn_key"] and revision["response_turn_key"] != source["response_turn_key"])
+                or not (rows or revision["response_turn_key"])):
+            raise LoopContractError("LOOP_PLAN_REVISION_EVIDENCE_MISMATCH")
 
     def record_progress(self, loop_id, turn, conversation_key, *, plan_id, revision, progress):
         completed, total = progress.get("completed"), progress.get("total")

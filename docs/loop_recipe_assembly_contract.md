@@ -75,6 +75,33 @@ unchanged Check, Recheck, Pause, Prepare Replace, and Commit Replace ledger
 behind a Loop-specific adapter.
 
 
+### Evidence-based solo planning in BCT Control
+
+In an ordinary ChatGPT conversation, read LOOP with 'action=outline'. Use an
+existing bounded Work and call 'prepare_solo' with the verbatim user message.
+In the same response call 'start_solo' with the returned exact
+'entry_context_id', instruction, direction, overall plan and
+'plan.completion_conditions'. That map declares each original requirement by
+ID, with description, exact unittest selector and full commit SHA. The action
+and plan fields work with the existing connector schema. No supervisor is
+created, and exact live user-turn verification still applies.
+
+Before execution, save 'active_stage_id' and stages. Each stage keeps the
+existing id, goal, work, deliverable, acceptance and depends_on fields, plus
+the IDs it covers in 'requirements'. One stage is enough for a small task.
+Put a material unknown in the earliest stage that can resolve it. Before
+moving past a dependency, include its APPLIED Work receipts in
+'stage_evidence', keyed by stage ID.
+
+Keep one plan ID across turns. The next saved revision includes
+'revision.observed' and 'revision.next_action' with owned finished
+'operation_refs' or the exact prior 'response_turn_key'. A failed receipt can
+explain a change. Stage completion still requires APPLIED evidence. Status
+shows the preceding decision and its receipts, along with the original
+'remaining_requirements'. At completion provide each original requirement's
+artifact or result in 'condition_evidence' and its fresh exact test operation
+in 'operation_refs'. Legacy plans remain readable.
+
 ### Manager-only software verification (opt-in)
 
 For ordinary software implementation and testing, call 'bct_loop_recipe'

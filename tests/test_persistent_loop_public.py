@@ -38,7 +38,10 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
     async def test_public_solo_prepare_start_never_discovers_supervisor(self):
         await self._exercise_chat_start(solo=True)
 
-    async def _exercise_chat_start(self, *, solo):
+    async def test_connector_shape_can_prepare_and_start_solo(self):
+        await self._exercise_chat_start(solo=True, connector=True)
+
+    async def _exercise_chat_start(self, *, solo, connector=False):
         prompt = "Start this `task` in LOOP.\n\nCheck the first Watch."
         source = "BCT Control Start this task in LOOP.\n\n\nCheck the first Watch."
         with tempfile.TemporaryDirectory() as directory:
@@ -65,6 +68,13 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 "completion_conditions": {"result": "Result independently verified."},
             }
 
+            if connector:
+                arguments.pop("solo")
+                arguments.pop("completion_conditions")
+                arguments.update(action="start_solo", plan={"completion_conditions": {
+                    "result": {"description": "Result independently verified.",
+                               "test_target": "checks.test_result", "source_head": "a" * 40}
+                }})
             async def configure(coordinator, *, loop_id, **kwargs):
                 project = coordinator.commands.status(loop_id=loop_id)["context"]["network_project_id"]
                 upsert_project(store, project_id=project, display_name="Test LOOP")
@@ -88,7 +98,8 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                            side_effect=configure,
                        ) as topology:
                 prepared = (await server.call_tool("bct_loop_recipe", {
-                    "action": "prepare", "work_id": arguments["work_id"], "solo": solo,
+                    "action": "prepare_solo" if connector else "prepare", "work_id": arguments["work_id"],
+                    **({} if connector else {"solo": solo}),
                     "instruction_text": ("[$bct-control](app://asdk_app_6ac3a06ea58c819195b90feb131b6da5) "
                                          + prompt),
                 })).structured_content
@@ -112,6 +123,10 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(started["objective"]["manager_conversation_key"], MANAGER)
                 self.assertEqual(started["objective"]["supervisor_conversation_key"], "" if solo else SUPERVISOR)
                 self.assertEqual(started["objective"]["instruction_text"], source)
+                if connector:
+                    self.assertEqual(started["objective"]["remaining_requirements"], ["result"])
+                    self.assertEqual(started["objective"]["completion_conditions"]["result"]["planning_protocol"],
+                                     "evidence-v1")
                 self.assertEqual(started["turn"]["state"], "PREPARING")
                 self.assertIsNone(started["turn"]["send_operation_id"])
                 with patch.object(LoopTurnRunner, "register_initial_watch",

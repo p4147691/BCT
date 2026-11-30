@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import unittest
 import os
 import subprocess
-import time
 from unittest.mock import patch
 
 from bct.core.models import Outcome, Work
@@ -99,8 +98,9 @@ class LoopTurnTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.store = Store(Path(directory.name) / "test.sqlite")
-        self.work = Work("work", "request", (), frozenset({"browser"}), "owner")
+        self.root = Path(directory.name)
+        self.store = Store(self.root / "test.sqlite")
+        self.work = Work("work", "request", (str(self.root),), frozenset({"browser", "read", "test"}), "owner")
         self.store.create_work(self.work)
         self.turns = LoopTurns(self.store, initialize=True)
         self.ops = FakeRccOperations(self.store)
@@ -116,6 +116,30 @@ class LoopTurnTests(unittest.TestCase):
             conditions = {"criterion": {"description": "The target feature works",
                                         "test_target": "checks.Acceptance.test_feature",
                                         "source_head": "a" * 40}}
+        if self._testMethodName.startswith("test_solo_planning_"):
+            repo = self.root / "verification"
+            repo.mkdir()
+            (repo / "checks.py").write_text(
+                "import unittest\nfrom pathlib import Path\n"
+                "class Acceptance(unittest.TestCase):\n"
+                "    def test_title(self):\n"
+                "        self.assertTrue((Path.cwd().parent / 'summary.txt').read_text().startswith('Weekly totals'))\n"
+                "    def test_value(self):\n"
+                "        self.assertEqual((Path.cwd().parent / 'summary.txt').read_text().splitlines()[1], 'Total: 17')\n",
+                encoding="utf-8",
+            )
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, encoding="utf-8").strip()
+            git("init", "-q")
+            git("add", "checks.py")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+            conditions = {key: {"description": description, "test_target": "checks.Acceptance.test_" + key,
+                               "source_head": git("rev-parse", "HEAD")}
+                          for key, description in (("title", "Keep the source title"), ("value", "Sum the source values"))}
+            if self._testMethodName.endswith("_evidence"):
+                for condition in conditions.values():
+                    condition["planning_protocol"] = "evidence-v1"
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
                          context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
                          overall_plan="overall", conditions=conditions,
@@ -269,6 +293,107 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual(self.ops.calls, calls)
         with self.store._readonly() as db:
             self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM resource_claims")], claims)
+
+    def test_solo_planning_before(self):
+        self._planning_scenario(evidence=False)
+
+    def test_solo_planning_after_evidence(self):
+        self._planning_scenario(evidence=True)
+
+    def test_solo_planning_single_stage_evidence(self):
+        stage = {"id": "summary", "goal": "Write a small summary", "work": "Read, sum, and write",
+                 "deliverable": "summary.txt", "acceptance": "Check title and total",
+                 "requirements": ["title", "value"], "depends_on": []}
+        before = list(self.ops.calls)
+        saved = self.turns.save_plan("loop", 1, OWNER, plan_id="small", expected_revision=0,
+                                     plan={"stages": [stage], "active_stage_id": "summary"})
+        self.assertEqual(saved["plan"]["plan"]["stages"], [stage])
+        self.assertEqual(self.ops.calls, before)
+
+    def _planning_scenario(self, *, evidence):
+        from bct.features.files import FileReadFeature
+        from bct.features.tests import TestFeature
+
+        def run(feature, ref, arguments):
+            request = feature.prepare(work=self.work, arguments=arguments)
+            self.store.begin_operation(operation_id=ref, work=self.work, principal_id="owner",
+                request_digest=ref, capability=feature.capability, target=request.target,
+                resources=(), policy_revision="test")
+            result = feature.execute(request)
+            self.store.finish_operation(operation_id=ref, outcome=result.outcome,
+                evidence=result.evidence, error=None, release_claims=True)
+            return result
+
+        incoming = self.root / "incoming.txt"
+        incoming.write_text("Weekly totals\n8\n9", encoding="utf-8")
+        read = FileReadFeature()
+        locate = {"id": "locate", "goal": "Find the correct input", "work": "Check current.txt first",
+                  "deliverable": "Verified source", "acceptance": "Read a source containing a title and integers",
+                  "requirements": ["title", "value"], "depends_on": []}
+        publish = {"id": "publish", "goal": "Produce the summary", "work": "Use the verified source",
+                   "deliverable": "summary.txt",
+                   "acceptance": "Pinned tests prove the preserved title and correct total",
+                   "requirements": ["title", "value"], "depends_on": ["locate"]}
+        optimistic = dict(PLAN, steps="Write summary from current.txt", verification="Check the result")
+        first = {"stages": [locate, publish], "active_stage_id": "locate"} if evidence else optimistic
+        if evidence:
+            with self.assertRaisesRegex(LoopContractError, "LOOP_PLAN_REQUIREMENTS_INCOMPLETE"):
+                self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0,
+                    plan={"stages": [{**locate, "requirements": ["title"]}], "active_stage_id": "locate"})
+            with self.assertRaisesRegex(LoopContractError, "LOOP_PLAN_PREREQUISITE_EVIDENCE_REQUIRED"):
+                self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0,
+                    plan={**first, "active_stage_id": "publish"})
+        before = self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0, plan=first)
+        listing = run(read, "find-input", {"operation": "directory_tree", "path": str(self.root), "depth": 1})
+        self.assertIn("incoming.txt", json.dumps(listing.output))
+        self.assertNotIn("current.txt", json.dumps(listing.output))
+        run(read, "read-fallback", {"path": str(incoming)})
+        self.turns.decide("loop", 1, OWNER, decision={"route": "continue", "result": "current.txt absent",
+            "next_instruction": "Use the source observation to check incoming.txt instead.",
+            "operation_refs": ["find-input", "read-fallback"]})
+        self.reply(1, OWNER)
+        self.prepare(OWNER)
+        after = {"stages": [locate, {**publish, "work": "Use incoming.txt, verified by read-fallback"}],
+                 "active_stage_id": "publish", "stage_evidence": {"locate": ["read-fallback"]},
+                 "revision": {"observed": "current.txt is missing; incoming.txt has title and integers 8 and 9",
+                              "next_action": "Write summary.txt from incoming.txt",
+                              "operation_refs": ["find-input", "read-fallback"]}} if evidence else optimistic
+        if evidence:
+            for altered, reason in (
+                ({k: v for k, v in after.items() if k != "revision"}, "LOOP_PLAN_REVISION_EVIDENCE_REQUIRED"),
+                ({**after, "revision": {**after["revision"], "operation_refs": ["missing-receipt"]}},
+                 "LOOP_PLAN_EVIDENCE_RECEIPT_REQUIRED"),
+            ):
+                with self.assertRaisesRegex(LoopContractError, reason):
+                    self.turns.save_plan("loop", 2, OWNER, plan_id="report", expected_revision=1, plan=altered)
+        revised = self.turns.save_plan("loop", 2, OWNER, plan_id="report", expected_revision=1, plan=after)
+        lines = incoming.read_text(encoding="utf-8").splitlines()
+        output = self.root / "summary.txt"
+        output.write_text(lines[0] + "\nTotal: " + str(sum(map(int, lines[1:]))), encoding="utf-8")
+        title_ref, value_ref = "test-title", "test-value"
+        for ref, key in ((title_ref, "title"), (value_ref, "value")):
+            tested = run(TestFeature(), ref, {"cwd": str(self.root / "verification"),
+                "kind": "unittest", "targets": ["checks.Acceptance.test_" + key]})
+            self.assertEqual(tested.evidence["status"], "PASS")
+            self.assertTrue(tested.evidence.get("test_source_paths"))
+        result = {"route": "complete", "result": "summary.txt finished",
+                  "condition_evidence": {"title": "summary.txt line 1", "value": "summary.txt line 2"},
+                  "operation_refs": [title_ref, value_ref]}
+        if evidence:
+            self.assertEqual(revised["objective"]["remaining_requirements"], ["title", "value"])
+            with self.assertRaisesRegex(LoopContractError, "LOOP_SOLO_CONDITION_TEST_REQUIRED"):
+                self.turns.decide("loop", 2, OWNER, decision={**result, "operation_refs": [title_ref]})
+        self.turns.decide("loop", 2, OWNER, decision=result)
+        self.reply(2, OWNER)
+        completed = self.turns.status("loop")["objective"]
+        self.assertEqual(completed["run_state"], "COMPLETED")
+        if evidence:
+            self.assertEqual(completed["remaining_requirements"], [])
+        if target := os.environ.get("BCT_LOOP_PLANNING_EVIDENCE_DIR"):
+            (Path(target) / ("after.json" if evidence else "before.json")).write_text(
+                json.dumps({"first_plan": before["plan"], "next_plan": revised["plan"],
+                            "result": output.read_text(), "observed": listing.evidence,
+                            "completion": completed["completion"]}, indent=2), encoding="utf-8")
 
     def _create_late_unknown(self):
         self.store.begin_operation(operation_id="late-unknown", work=self.work, principal_id="owner",
