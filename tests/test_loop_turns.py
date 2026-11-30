@@ -6,6 +6,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+import subprocess
+import time
 from unittest.mock import patch
 
 from bct.core.models import Outcome, Work
@@ -107,9 +109,14 @@ class LoopTurnTests(unittest.TestCase):
         self.responses = {}
         self.service.latest = lambda **arguments: self.responses.get(arguments["conversation_key"], {})
         self.service._activity_for = lambda _watch: {}
+        conditions = {"criterion": "criterion description"}
+        if self._testMethodName.startswith("test_solo"):
+            conditions = {"criterion": {"description": "The target feature works",
+                                        "test_target": "checks.Acceptance.test_feature",
+                                        "source_head": "a" * 40}}
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
                          context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
-                         overall_plan="overall", conditions={"criterion": "criterion description"},
+                         overall_plan="overall", conditions=conditions,
                          solo=self._testMethodName.startswith("test_solo"))
         with self.store.transaction() as db:
             db.execute("INSERT INTO conversation_network_projects VALUES('network','Loop',1,0,0)")
@@ -152,11 +159,13 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual(self.runner.run_once()[0]["state"], "OBSERVED")
         self.assertEqual(self.turns.status("loop")["turn"]["state"] if expected_state=="BLOCKED" else "OBSERVED", expected_state)
 
-    def _solo_test_receipt(self, ref, status):
+    def _solo_test_receipt(self, ref, status, evidence=None):
         self.store.begin_operation(operation_id=ref, work=self.work, principal_id="owner",
             request_digest=ref, capability="test", target="fixture", resources=(), policy_revision="test")
         self.store.finish_operation(operation_id=ref, outcome=Outcome.APPLIED, error=None, release_claims=True,
-            evidence={"kind":"unittest","status":status,"returncode":0 if status=="PASS" else 1})
+            evidence=evidence or {"kind": "unittest", "status": status,
+                "returncode": 0 if status == "PASS" else 1, "source_head": "a" * 40,
+                "targets": ["checks.Acceptance.test_feature"]})
 
     def test_solo_complete_requires_fresh_pass_and_exact_watch(self):
         self.turns.save_plan("loop",1,OWNER,plan_id="solo-plan",expected_revision=0,plan=PLAN)
@@ -176,6 +185,69 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual(done["objective"]["run_state"],"COMPLETED")
         self.assertEqual(done["turn"]["response_turn_key"],"assistant-1")
         self.assertFalse(any(args.get("conversation_key")==SUPERVISOR for _,args in self.ops.calls))
+
+    def test_solo_rejects_real_unrelated_pass_and_wrong_commit(self):
+        from bct.core.models import FeatureRequest
+        from bct.features.tests import TestFeature
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "checks.py").write_text(
+                "import unittest\nclass Acceptance(unittest.TestCase):\n"
+                "    def test_arithmetic(self): self.assertEqual(2 + 2, 4)\n"
+                "    def test_feature(self): self.assertTrue(True)\n", encoding="utf-8",
+            )
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            git("add", "checks.py")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+            head = git("rev-parse", "HEAD")
+            with self.store.transaction() as db:
+                db.execute("""UPDATE loop_recipe_objectives
+                    SET conditions_json=json_set(conditions_json,'$.criterion.source_head',?)""", (head,))
+            self.turns.save_plan("loop", 1, OWNER, plan_id="plan", expected_revision=0, plan=PLAN)
+            decision = {"route": "complete", "result": "checked",
+                        "condition_evidence": {"criterion": "verified"}}
+            for ref, target in (("unrelated", "test_arithmetic"), ("relevant", "test_feature")):
+                selector = "checks.Acceptance." + target
+                result = TestFeature().execute(FeatureRequest("test", str(root),
+                    {"kind": "unittest", "targets": [selector], "timeout_s": 10}, ()))
+                self.assertEqual(result.evidence["status"], "PASS")
+                self.assertEqual(result.evidence["source_head"], head)
+                self._solo_test_receipt(ref, "PASS", result.evidence)
+            self._solo_test_receipt("wrong-head", "PASS")
+            for ref in ("unrelated", "wrong-head"):
+                with self.subTest(ref=ref), self.assertRaisesRegex(
+                        LoopContractError, "LOOP_SOLO_CONDITION_TEST_REQUIRED"):
+                    self.turns.decide("loop", 1, OWNER, decision={**decision, "operation_refs": [ref]})
+            self.turns.decide("loop", 1, OWNER, decision={**decision, "operation_refs": ["relevant"]})
+            self.reply(1, OWNER)
+            self.assertEqual(self.turns.status("loop")["objective"]["completion"]["verified_conditions"],
+                             {"criterion": "relevant"})
+
+    def test_solo_expired_response_reobserves_same_sent_turn_without_new_claim(self):
+        self.decision(1, OWNER, "continue")
+        self.reply(1, OWNER)
+        self.prepare(OWNER)
+        before = self.turns.status("loop")
+        calls = list(self.ops.calls)
+        with self.store._readonly() as db:
+            claims = [tuple(row) for row in db.execute("SELECT * FROM resource_claims")]
+        with patch("bct.loop_turns.time.time", return_value=time.time() + 86400):
+            self.assertEqual(self.runner.run_once()[0]["state"], "MEASUREMENT_UNVERIFIED")
+            self.assertEqual(self.runner.run_once(), [])
+            expired = self.turns.status("loop")
+            self.assertEqual(expired["objective"]["run_state"], "MEASUREMENT_UNVERIFIED")
+            self.assertEqual(expired["receipts"], before["receipts"])
+            resumed = self.turns.resume("loop", 2, OWNER, "observe original response")
+            self.assertEqual(resumed["turn"]["watch_id"], before["turn"]["watch_id"])
+            self.assertEqual(resumed["receipts"], before["receipts"])
+            self.reply(2, OWNER, expected_state="BLOCKED")
+        self.assertEqual(self.ops.calls, calls)
+        with self.store._readonly() as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM resource_claims")], claims)
 
     def test_solo_unknown_claim_cannot_trigger_a_another_turn(self):
         self.store.begin_operation(operation_id="original-effect",work=self.work,principal_id="owner",

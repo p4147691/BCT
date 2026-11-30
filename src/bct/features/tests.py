@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,23 @@ from typing import Any
 from bct.core.models import FeatureRequest, FeatureResult, Outcome, PreconditionError, Work
 
 from .common import resolve_in_work
+
+
+def _clean_test_head(cwd: str) -> str:
+    """Attest the commit only for a clean checkout tested from its root."""
+    def git(*args):
+        return subprocess.check_output(
+            ["git", *args], cwd=cwd, encoding="utf-8", stderr=subprocess.DEVNULL, timeout=5,
+        ).strip()
+
+    try:
+        if Path(git("rev-parse", "--show-toplevel")).resolve() != Path(cwd).resolve():
+            return ""
+        if git("status", "--porcelain", "--untracked-files=normal"):
+            return ""
+        return git("rev-parse", "HEAD")
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return ""
 
 
 class TestFeature:
@@ -62,6 +80,7 @@ class TestFeature:
             src = Path(request.target) / "src"
             if src.is_dir():
                 environment["PYTHONPATH"] = str(src) + os.pathsep + environment.get("PYTHONPATH", "")
+            source_head = _clean_test_head(request.target) if kind == "unittest" else ""
             started = time.perf_counter()
             try:
                 process = subprocess.run(
@@ -70,8 +89,14 @@ class TestFeature:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 status = "PASS" if process.returncode == 0 else "FAIL"
+                measured = re.search(r"(?m)^Ran ([1-9][0-9]*) tests? in ", process.stderr)
+                verification = {}
+                if (source_head and status == "PASS" and measured
+                        and re.search(r"(?m)^OK$", process.stderr)
+                        and _clean_test_head(request.target) == source_head):
+                    verification = {"source_head": source_head, "targets": targets}
                 return FeatureResult(Outcome.APPLIED, {
-                    "kind": kind, "status": status, "returncode": process.returncode,
+                    **verification, "kind": kind, "status": status, "returncode": process.returncode,
                     "elapsed_ms": int((time.perf_counter() - started) * 1000),
                     "stdout_chars": len(process.stdout), "stderr_chars": len(process.stderr),
                 }, output={"stdout": process.stdout[-65536:], "stderr": process.stderr[-65536:]})

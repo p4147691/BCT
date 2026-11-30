@@ -19,6 +19,8 @@ from bct.status_views import status_view
 _ID = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 _UNCONFIRMED_SEND = "RCC_HOST_OUTCOME_UNVERIFIED:UNKNOWN:RELAY_EXACT_USER_TURN_NOT_CONFIRMED"
 
+_SOLO_OBSERVATION_SECONDS = 3600
+
 _PLAN_FIELDS = ("remaining", "steps", "verification", "reason")
 _EXECUTION_PLAN_FIELDS = ("target", "inputs", "deliverables", "dependencies", "blockers")
 _REVIEW_FIELDS = ("delivered", "verification", "unfinished")
@@ -172,8 +174,21 @@ class LoopTurns:
         if (not conditions or len(conditions) > 64
                 or any(not _ID.fullmatch(key) for key in conditions)):
             raise LoopContractError("LOOP_COMPLETION_CONDITIONS_REQUIRED")
-        conditions_json = json.dumps({key: _text(value, 2000)
-                                      for key, value in conditions.items()}, sort_keys=True)
+        normalized = {}
+        for key, value in conditions.items():
+            if not isinstance(value, dict):
+                normalized[key] = _text(value, 2000)
+                continue
+            if value.keys() != {"description", "test_target", "source_head"}:
+                raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
+            target = _text(value["test_target"], 512)
+            head = _text(value["source_head"], 64)
+            if (not all(part.isidentifier() for part in target.split("."))
+                    or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", head)):
+                raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
+            normalized[key] = {"description": _text(value["description"], 2000),
+                               "test_target": target, "source_head": head}
+        conditions_json = json.dumps(normalized, sort_keys=True)
         return overall_plan, conditions_json
 
     @staticmethod
@@ -271,7 +286,9 @@ class LoopTurns:
         objective["completion"] = json.loads(objective.pop("completion_json") or "null")
         result = {"status": "OK", "objective": objective, "turn": self._turn_view(turn),
                   "planning_guidance": (_PLAN_GUIDANCE + " This Loop is solo. Do not hand off or create another node. "
-                      "Complete only with a fresh passing bct_test unittest receipt and evidence for every saved criterion."
+                      "For each completion condition save description, test_target and source_head. "
+                      "Complete with a fresh matching bct_test unittest receipt for each condition. "
+                      "If observation expires, resume this turn to read the same response again."
                       if objective["solo"] else _PLAN_GUIDANCE),
                   "previous_turn": self._turn_view(prior), "plan": dict(plan) if plan else None,
                   "progress": dict(progress) if progress else None,
@@ -354,25 +371,39 @@ class LoopTurns:
             if objective["run_state"] == "SUPERSEDED":
                 raise LoopContractError("LOOP_RUN_SUPERSEDED")
             current = self._current(db, loop_id)
-            if (not current or current["turn"] != turn or current["state"] != "BLOCKED"
+            if (not current or current["turn"] != turn or current["state"] not in {"BLOCKED", "MEASUREMENT_UNVERIFIED"}
                     or conversation_key != objective["manager_conversation_key"]):
                 raise LoopContractError("LOOP_BLOCKED_MANAGER_RESUME_REQUIRED")
             self._check_topology(db, objective)
             if db.execute("SELECT 1 FROM loop_recipe_turns WHERE conversation_key=? AND due_at IS NOT NULL",
                           (conversation_key,)).fetchone():
                 raise LoopContractError("LOOP_CONVERSATION_ALREADY_WATCHED")
-            if objective["solo"]:
-                # Only an observed policy stop is resumable this way. An unconfirmed
-                # outgoing effect must follow its original receipt recovery path.
-                if not current["response_turn_key"] or not current["response_sha256"]:
-                    raise LoopContractError("LOOP_SOLO_RECONCILIATION_REQUIRED")
+            if current["state"] == "MEASUREMENT_UNVERIFIED":
                 self._solo_receipts_clear(db, objective)
-                db.execute("UPDATE loop_recipe_solo SET last_manual_resume=? WHERE loop_id=?",(turn,loop_id))
-            self._insert_turn(db, objective, turn=turn + 1, actor="MANAGER",
-                              source_turn=turn, instruction=instruction, deliver=True)
-            db.execute("""UPDATE loop_recipe_v2_runs SET state='WAITING',
-                current_block_id='resume',revision=revision+1,updated_at=? WHERE loop_id=?""",
-                (time.time(), loop_id))
+                now = time.time()
+                if not db.execute("""UPDATE delayed_send_watches
+                    SET context_json=json_set(context_json,'$.loop_observation_deadline',?)
+                    WHERE task_id=? AND generation=1 AND state='WATCHING' AND source_send_receipt=?""",
+                    (now + _SOLO_OBSERVATION_SECONDS, current["watch_id"],
+                     current["watch_operation_id"])).rowcount:
+                    raise LoopContractError("LOOP_WATCH_RECEIPT_MISMATCH")
+                db.execute("UPDATE loop_recipe_turns SET state='WATCHING',due_at=? WHERE watch_id=?",
+                           (now, current["watch_id"]))
+                db.execute("""UPDATE loop_recipe_v2_runs SET state='ACTIVE',current_block_id='plan',
+                    revision=revision+1,updated_at=? WHERE loop_id=?""", (now, loop_id))
+            else:
+                if objective["solo"]:
+                    # Only an observed policy stop is resumable this way. An unconfirmed
+                    # outgoing effect must follow its original receipt recovery path.
+                    if not current["response_turn_key"] or not current["response_sha256"]:
+                        raise LoopContractError("LOOP_SOLO_RECONCILIATION_REQUIRED")
+                    self._solo_receipts_clear(db, objective)
+                    db.execute("UPDATE loop_recipe_solo SET last_manual_resume=? WHERE loop_id=?",(turn,loop_id))
+                self._insert_turn(db, objective, turn=turn + 1, actor="MANAGER",
+                                  source_turn=turn, instruction=instruction, deliver=True)
+                db.execute("""UPDATE loop_recipe_v2_runs SET state='WAITING',
+                    current_block_id='resume',revision=revision+1,updated_at=? WHERE loop_id=?""",
+                    (time.time(), loop_id))
         return self.status(loop_id)
 
     def _working_turn(self, db, loop_id, turn, conversation_key):
@@ -473,7 +504,7 @@ class LoopTurns:
                     raise LoopContractError("LOOP_TURN_REVIEW_REQUIRED")
                 turn_review = {key: _text(turn_review.get(key), 4000) for key in _REVIEW_FIELDS}
             capabilities = set()
-            passed = set()
+            passed = {}
             for ref in operation_refs:
                 operation = db.execute("""SELECT capability,created_at,evidence_json FROM operations
                         WHERE operation_id=? AND work_id=? AND principal_id=? AND assignment_epoch=?
@@ -486,7 +517,7 @@ class LoopTurns:
                 if solo and operation["capability"]=="test":
                     evidence=json.loads(operation["evidence_json"] or "{}")
                     if evidence.get("kind")=="unittest" and evidence.get("status")=="PASS" and evidence.get("returncode")==0:
-                        passed.add((ref,operation["created_at"]))
+                        passed[ref] = (operation["created_at"], evidence)
             if route == "return":
                 handoff = db.execute("""SELECT turn,decision_json FROM loop_recipe_turns
                     WHERE loop_id=? AND turn<? AND actor='MANAGER'
@@ -510,7 +541,7 @@ class LoopTurns:
             if solo:
                 watch = db.execute("SELECT created_at FROM operations WHERE operation_id=? AND work_id=? AND state='FINISHED' AND outcome='APPLIED'",
                                    (current["watch_operation_id"],objective["work_id"])).fetchone()
-                fresh = bool(watch and any(created>=watch["created_at"] for _,created in passed))
+                fresh = bool(watch and any(created >= watch["created_at"] for created, _ in passed.values()))
                 if route=="complete" and not fresh:
                     raise LoopContractError("LOOP_SOLO_FRESH_PASS_REQUIRED")
                 if route in {"continue","wait"}:
@@ -521,18 +552,32 @@ class LoopTurns:
                         route="blocked"
                         next_instruction="Review the saved evidence, then explicitly resume without replaying unresolved effects."
             if route == "complete":
+                conditions = json.loads(objective["conditions_json"])
                 source = db.execute("SELECT * FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
                                     (loop_id, current["source_turn"])).fetchone()
                 if not solo and (source is None or source["actor"] != "SUPERVISOR"
                         or not source["response_turn_key"] or not source["response_sha256"]
                         or json.loads(source["decision_json"])["route"] != "return"):
                     raise LoopContractError("LOOP_SUPERVISOR_RETURN_REQUIRED")
-                if condition_evidence.keys() != json.loads(objective["conditions_json"]).keys():
+                if condition_evidence.keys() != conditions.keys():
                     raise LoopContractError("LOOP_COMPLETION_EVIDENCE_INCOMPLETE")
+                verified_conditions = {}
+                if solo:
+                    for key, condition in conditions.items():
+                        for ref, (created, evidence) in passed.items():
+                            if (isinstance(condition, dict) and created >= watch["created_at"]
+                                    and evidence.get("source_head") == condition["source_head"]
+                                    and evidence.get("targets") == [condition["test_target"]]):
+                                verified_conditions[key] = ref
+                                break
+                    if verified_conditions.keys() != conditions.keys():
+                        raise LoopContractError("LOOP_SOLO_CONDITION_TEST_REQUIRED")
             value = {"route": route, "result": summary, "next_instruction": next_instruction,
                      "condition_evidence": condition_evidence, "operation_refs": operation_refs,
                      "plan": {key: plan[key] for key in ("plan_id", "revision")} if plan else None,
                      "delay_seconds": delay, "required_capabilities": required_capabilities}
+            if solo and route == "complete":
+                value["verified_conditions"] = verified_conditions
             if solo:
                 value["solo_no_progress"] = not fresh
             if turn_review is not None:
@@ -557,6 +602,13 @@ class LoopTurns:
                           WHERE watch_id=? AND state=? AND due_at=?""",
                        (state, now + delay if delay is not None else None,
                         row["watch_id"], row["state"], row["due_at"])).rowcount
+            if changed and state == "WATCHING" and row["state"] != "WATCHING":
+                db.execute("""UPDATE delayed_send_watches
+                    SET context_json=json_set(context_json,'$.loop_observation_deadline',?)
+                    WHERE task_id=? AND generation=1 AND state='WATCHING' AND source_send_receipt=?
+                      AND EXISTS (SELECT 1 FROM loop_recipe_solo WHERE loop_id=?)""",
+                    (now + _SOLO_OBSERVATION_SECONDS, row["watch_id"], row["watch_operation_id"],
+                     row["loop_id"]))
             if changed and state == "BLOCKED":
                 db.execute("""UPDATE delayed_send_watches SET state='LOOP_BLOCKED'
                     WHERE task_id=? AND generation=1 AND state='WATCHING' AND source_send_receipt=?""",
@@ -573,10 +625,13 @@ class LoopTurns:
             objective = self._objective(db, row["loop_id"])
             self._check_owner(db, objective)
             current = self._current(db, row["loop_id"])
-            if current["watch_id"] != row["watch_id"] or current["state"] != "WATCHING":
+            if (current["watch_id"] != row["watch_id"] or current["state"] != "WATCHING"
+                    or current["due_at"] != row["due_at"]):
                 return
             decision = json.loads(current["decision_json"] or "null")
             route = decision["route"] if decision else "blocked"
+            if objective["solo"] and route == "complete" and not decision.get("verified_conditions"):
+                route = "blocked"
             if supervisor_return_evidence is not None:
                 if current["actor"] != "SUPERVISOR" or route != "return":
                     raise LoopContractError("LOOP_SUPERVISOR_RETURN_REQUIRED")
@@ -713,7 +768,7 @@ class LoopTurnRunner:
             objective = self.turns._objective(db, row["loop_id"])
             self.turns._check_owner(db, objective)
             current = self.turns._current(db, row["loop_id"])
-            if current is None or current["watch_id"] != row["watch_id"]:
+            if current is None or any(current[key] != row[key] for key in ("watch_id", "state", "due_at")):
                 return "STALE"
         if row["state"] == "PREPARING":
             return self._prepare(row, objective)
@@ -721,6 +776,17 @@ class LoopTurnRunner:
         if watch["state"] != "WATCHING":
             self.turns.update(row, "UNKNOWN" if watch["state"] == "UNKNOWN" else "BLOCKED")
             return watch["state"]
+        if objective["solo"] and row["state"] == "WATCHING":
+            deadline = watch["context"].get("loop_observation_deadline")
+            if deadline is None:
+                with self.turns.store._readonly() as db:
+                    receipt = db.execute("SELECT created_at FROM operations WHERE operation_id=?",
+                                         (row["watch_operation_id"],)).fetchone()
+                if receipt:
+                    deadline = receipt["created_at"] + _SOLO_OBSERVATION_SECONDS
+            if deadline is not None and time.time() >= deadline:
+                self.turns.update(row, "MEASUREMENT_UNVERIFIED")
+                return "MEASUREMENT_UNVERIFIED"
         # Reuse the delayed Watch's exact RCC stop observation, then persist
         # CHECK/RECHECK on the existing node-recovery ledger. Neither step sends
         # a message, reloads a tab, or replaces the Manager.

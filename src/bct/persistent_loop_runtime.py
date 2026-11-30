@@ -810,7 +810,7 @@ async def persistent_loop_command(
     recovery_conversation_key: str = "", recovery_task_id: str = "",
     recovery_reason: str = "", successor_conversation_key: str = "",
     inheritance_task_id: str = "",
-    overall_plan: str = "", completion_conditions: dict[str, str] | None = None,
+    overall_plan: str = "", completion_conditions: dict[str, str | dict[str, str]] | None = None,
     turn: int = 0, plan_id: str = "", expected_revision: int = 0,
     plan: dict[str, Any] | None = None, turn_decision: dict[str, Any] | None = None,
     progress: dict[str, Any] | None = None,

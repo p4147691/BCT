@@ -83,13 +83,22 @@ the returned 'entry_context_id' and the same request. The prepared entry token
 binds the mode and the exact originating chat turn. Explicit manager/project
 overrides are not supported for solo. Existing supervised runs are unchanged.
 
-The Manager remains the only member of the Loop project. Save the usual
-plan and evidence, then use a successful current-turn 'bct_test' unittest
-receipt from the same Work and assignment in 'operation_refs' together with
-evidence for every configured completion condition. A failed test, stale
-receipt, or a typed completion word alone does not complete the loop.
+The Manager remains the only member of the Loop project. Save each completion
+condition with a description, its exact unittest selector in 'test_target',
+and the full commit SHA in 'source_head'. Run each selector through 'bct_test'
+from the clean repository root, and supply the fresh receipts in
+'operation_refs'. The stored decision links every condition to the receipt
+that verified it. Existing text-only conditions can still be read and used
+for planning, but require a newly bound objective before automatic completion.
 Terminal completion still requires the original Watch to observe the exact
-response. Automatic continuation stops after three consecutive turns
-without a fresh passing test, or 20 turns from start or manual resume.
-Use the existing explicit Manager resume only after an observed blocked
-turn; reconcile unresolved original operation receipts, never replay them.
+response.
+
+Automatic continuation stops after three consecutive turns without a fresh
+passing test, or 20 turns from start or manual resume. A solo Watch has one
+hour to observe the response. On expiry the run reports
+'MEASUREMENT_UNVERIFIED'. Explicit Manager resume re-arms that same Watch
+for observation, keeping its source, turn and operation IDs. Resume after an
+observed policy stop can start the next turn. Outstanding UNKNOWN claims
+still block resume. Research and documentation can use the planning and
+observation flow. Automatic completion requires a bound verification test,
+and the same no-progress policy applies.
