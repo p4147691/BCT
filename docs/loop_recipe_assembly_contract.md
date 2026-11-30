@@ -111,6 +111,15 @@ the first Watch. Confirm both the saved plan for the current turn and
 level. On `LOOP_TURN_PREPARING`, read status before retrying the tool call.
 Never resubmit the original chat message to recover a tool error.
 
+For the solo decision, call `decide_continue` with `turn_decision.result`,
+`next_instruction` and any `operation_refs` from the turn. Call
+`decide_complete` with `result`, `condition_evidence` and the exact passing
+test operation IDs in `operation_refs`. Both calls carry the current
+`loop_id`, `turn` and `conversation_key` at the top level. The action
+supplies the route. Existing `decide` callers include `turn_decision.route`.
+Invalid start conditions and decision fields report `input_error.field`,
+`expected` and `received_type` without echoing submitted values.
+
 ### Manager-only software verification (opt-in)
 
 For ordinary software implementation and testing, call 'bct_loop_recipe'

@@ -114,6 +114,21 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 topology.assert_not_awaited()
                 start = {**arguments, "entry_context_id": prepared["entry_context_id"],
                          "instruction_text": prepared["instruction_text"]}
+                if connector:
+                    for provided, field in (
+                        ({**start, "plan": {}}, "plan.completion_conditions"),
+                        ({**start, "plan": {"completion_conditions": {"result": "plain text"}}},
+                         "plan.completion_conditions.result"),
+                        ({**start, "plan": {"completion_conditions": {"result": {
+                            "description": "result", "test_target": "checks.test_result", "source_head": "short"
+                        }}}}, "plan.completion_conditions.result.source_head"),
+                    ):
+                        bad = (await server.call_tool("bct_loop_recipe", provided)).structured_content
+                        self.assertEqual(bad["reason"], "LOOP_SOLO_START_CONDITIONS_REQUIRED")
+                        self.assertEqual(bad["input_error"]["field"], field)
+                        self.assertEqual(bad["effects"], "NONE")
+                    topology.assert_not_awaited()
+                    start["completion_conditions"] = {}
                 with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
                            return_value={**observed, "latestUserTurnKey": "another-turn"}):
                     stale = (await server.call_tool("bct_loop_recipe", start)).structured_content
@@ -151,6 +166,41 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     retry = (await server.call_tool("bct_loop_recipe", start)).structured_content
                 self.assertEqual(retry["turn"]["watch_operation_id"],
                                  started["turn"]["watch_operation_id"])
+                if connector:
+                    lid = started["objective"]["loop_id"]
+                    turn_args = {"loop_id": lid, "turn": 1, "conversation_key": MANAGER}
+                    for action, decision, field in (
+                        ("decide", {"result": "read input"}, "turn_decision.route"),
+                        ("decide", {"route": [], "result": "read input"}, "turn_decision.route"),
+                        ("decide_continue", {"route": "complete"}, "turn_decision.route"),
+                        ("decide_continue", {"result": "read input"}, "turn_decision.next_instruction"),
+                        ("decide_complete", {"result": "verified", "operation_refs": "test-id"},
+                         "turn_decision.operation_refs"),
+                    ):
+                        bad = (await server.call_tool("bct_loop_recipe", {
+                            **turn_args, "action": action, "turn_decision": decision,
+                        })).structured_content
+                        self.assertEqual(bad["reason"], "LOOP_DECISION_INVALID")
+                        self.assertEqual(bad["input_error"]["field"], field)
+                        self.assertEqual(bad["effects"], "NONE")
+                    decision = {"result": "read input", "next_instruction": "write the report"}
+                    pending = (await server.call_tool("bct_loop_recipe", {
+                        **turn_args, "action": "decide_continue", "turn_decision": decision,
+                    })).structured_content
+                    self.assertEqual(pending["reason"], "LOOP_TURN_PREPARING")
+                    with store.transaction() as db:
+                        db.execute("UPDATE loop_recipe_turns SET state='WATCHING' WHERE loop_id=?", (lid,))
+                    no_pass = (await server.call_tool("bct_loop_recipe", {
+                        **turn_args, "action": "decide_complete",
+                        "turn_decision": {"result": "claimed", "condition_evidence": {"result": "said so"}},
+                    })).structured_content
+                    self.assertEqual(no_pass["reason"], "LOOP_SOLO_FRESH_PASS_REQUIRED")
+                    stored = (await server.call_tool("bct_loop_recipe", {
+                        **turn_args, "action": "decide_continue", "turn_decision": decision,
+                    })).structured_content
+                    self.assertEqual(stored["turn"]["decision"]["route"], "continue")
+                    self.assertEqual(stored["turn"]["decision"]["plan"], {"plan_id": "report", "revision": 1})
+                    self.assertIsNone(stored["turn"]["send_operation_id"])
                 topology.assert_awaited_once()
 
     async def test_public_entry_outlines_starts_and_reads_durable_context(self):

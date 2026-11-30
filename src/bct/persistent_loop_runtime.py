@@ -785,6 +785,81 @@ class PersistentLoopCoordinator:
                 "watch_state": state, "effects": "NONE_READ_ONLY"}
 
 
+class LoopInputError(LoopContractError):
+    def __init__(self, reason, field, expected, received):
+        super().__init__(reason)
+        self.input_error = {"field": field, "expected": expected,
+                            "received_type": type(received).__name__}
+
+
+def _solo_conditions(plan, top_level):
+    nested = plan.get("completion_conditions") if isinstance(plan, dict) else None
+    field = "plan.completion_conditions"
+    if nested is None and top_level:
+        nested, field = top_level, "completion_conditions"
+    elif nested is not None and top_level and nested != top_level:
+        raise LoopInputError("LOOP_SOLO_START_CONDITIONS_CONFLICT", "completion_conditions",
+                             "omit the top-level field when using plan.completion_conditions", top_level)
+    reason = "LOOP_SOLO_START_CONDITIONS_REQUIRED"
+    if not isinstance(nested, dict) or not nested:
+        raise LoopInputError(reason, field, "nonempty object keyed by requirement ID", nested)
+    for key, condition in nested.items():
+        path = f"{field}.{key}"
+        if not isinstance(condition, dict):
+            raise LoopInputError(reason, path, "object with description, test_target and source_head", condition)
+        for name, expected in (
+            ("description", "nonempty text up to 2000 characters"),
+            ("test_target", "exact unittest selector, up to 512 characters"),
+            ("source_head", "full lowercase 40- or 64-character Git SHA"),
+        ):
+            value = condition.get(name)
+            valid = isinstance(value, str) and bool(value.strip())
+            if name == "source_head":
+                valid = valid and bool(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", value))
+            else:
+                valid = valid and len(value) <= (2000 if name == "description" else 512)
+                if name == "test_target":
+                    valid = valid and all(part.isidentifier() for part in value.strip().split("."))
+            if not valid:
+                raise LoopInputError(reason, f"{path}.{name}", expected, value)
+    return {key: {**condition, "planning_protocol": EVIDENCE_PLAN_PROTOCOL}
+            for key, condition in nested.items()}
+
+
+_DECISION_ROUTES = ("continue", "wait", "handoff", "return", "blocked", "complete")
+
+
+def _public_decision(value, action):
+    reason = "LOOP_DECISION_INVALID"
+    if not isinstance(value, dict):
+        raise LoopInputError(reason, "turn_decision", "object containing route, result and route-specific fields", value)
+    alias = {"decide_continue": "continue", "decide_complete": "complete"}.get(action)
+    route = value.get("route", alias)
+    expected = "one of " + ", ".join(_DECISION_ROUTES) if alias is None else alias
+    if route not in _DECISION_ROUTES or (alias is not None and route != alias):
+        raise LoopInputError(reason, "turn_decision.route", expected, route)
+    fields = [("result", 4000)] + ([("next_instruction", 2000)] if route != "complete" else [])
+    for field, limit in fields:
+        text = value.get(field)
+        if not isinstance(text, str) or not text.strip() or len(text) > limit:
+            raise LoopInputError(reason, f"turn_decision.{field}", f"nonempty text up to {limit} characters", text)
+    evidence = value.get("condition_evidence")
+    if evidence is not None and (not isinstance(evidence, dict) or len(evidence) > 64
+            or any(not isinstance(v, str) or not v.strip() or len(v) > 2000 for v in evidence.values())):
+        raise LoopInputError(reason, "turn_decision.condition_evidence",
+                             "object mapping up to 64 original requirement IDs to nonempty evidence text", evidence)
+    refs = value.get("operation_refs")
+    if refs is not None and (not isinstance(refs, list) or len(refs) > 32
+            or any(not isinstance(ref, str) or not ref.strip() or len(ref) > 80 for ref in refs)):
+        raise LoopInputError(reason, "turn_decision.operation_refs",
+                             "array of up to 32 operation ID strings", refs)
+    delay = value.get("delay_seconds", 0)
+    if type(delay) is not int or not (2 if route == "wait" else 0) <= delay <= 3600:
+        raise LoopInputError("LOOP_WAIT_DELAY_INVALID", "turn_decision.delay_seconds",
+                             "integer 2–3600 for wait, otherwise 0–3600", delay)
+    return {**value, "route": route}
+
+
 async def persistent_loop_command(
     runtime: PersistentLoopRuntime, *, action: str = "outline",
     work_id: str = "", loop_id: str = "", block_id: str = "", link: str = "",
@@ -828,23 +903,15 @@ async def persistent_loop_command(
         if action == "prepare_solo":
             action, solo = "prepare", True
         if action == "start_solo":
-            if not isinstance(plan, dict) or not isinstance(plan.get("completion_conditions"), dict):
-                raise LoopContractError("LOOP_SOLO_START_CONDITIONS_REQUIRED")
-            conditions = plan["completion_conditions"]
-            if completion_conditions is not None or any(not isinstance(item, dict) for item in conditions.values()):
-                raise LoopContractError("LOOP_SOLO_START_CONDITIONS_REQUIRED")
-            completion_conditions = {
-                key: {**item, "planning_protocol": EVIDENCE_PLAN_PROTOCOL}
-                for key, item in conditions.items()
-            }
-            initial_plan = plan.get("initial_plan")
+            completion_conditions = _solo_conditions(plan, completion_conditions)
+            initial_plan = plan.get("initial_plan") if isinstance(plan, dict) else None
             action, solo = "start", True
         if action == "outline":
             return {
                 "status": "OK", "effects": "NONE_READ_ONLY",
                 "actions": [
                     "prepare_solo", "start_solo", "prepare", "discover_supervisor", "prepare_supervisor", "start", "topology",
-                    "arm", "status", "save_plan", "record_progress", "decide", "resume",
+                    "arm", "status", "save_plan", "record_progress", "decide", "decide_continue", "decide_complete", "resume",
                 ],
                 "solo": {
                     "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work.",
@@ -854,6 +921,11 @@ async def persistent_loop_command(
                              "Omit manager, supervisor and topology IDs. Before work, confirm WATCHING and a saved plan for this turn. "
                              "If the plan was omitted, save_plan with top-level plan_id, expected_revision=0, turn and conversation_key.",
                     "planner": EVIDENCE_PLAN_PROTOCOL,
+                    "continue": {"action": "decide_continue", "turn_decision": {
+                        "result": "Observed result", "next_instruction": "Next work", "operation_refs": ["receipt-id"]}},
+                    "complete": {"action": "decide_complete", "turn_decision": {
+                        "result": "Verified result", "condition_evidence": {"requirement-id": "Result evidence"},
+                        "operation_refs": ["passing-test-receipt"]}},
                 },
                 "manager_decisions": ["continue", "wait", "handoff", "blocked", "complete"],
                 "supervisor_decisions": ["continue", "wait", "return", "blocked"],
@@ -914,7 +986,7 @@ async def persistent_loop_command(
                 overall_plan=overall_plan, conditions=completion_conditions or {},
             )
             return {**started, "topology_proof": topology_proof}
-        if action in {"arm", "save_plan", "record_progress", "decide", "resume"}:
+        if action in {"arm", "save_plan", "record_progress", "decide", "decide_continue", "decide_complete", "resume"}:
             saved = await asyncio.to_thread(commands.status, loop_id=loop_id)
             if saved["status"] != "OK":
                 return saved
@@ -933,7 +1005,7 @@ async def persistent_loop_command(
                     plan_id=plan_id, expected_revision=expected_revision, plan=plan,
                 )
             return await asyncio.to_thread(
-                turns.decide, loop_id, turn, conversation_key, decision=turn_decision or {},
+                turns.decide, loop_id, turn, conversation_key, decision=_public_decision(turn_decision, action),
             )
         if action == "topology":
             return await coordinator.configure_topology(
@@ -984,7 +1056,9 @@ async def persistent_loop_command(
     except (LoopContractError, KeyError, ValueError) as exc:
         reason = str(exc)
         result = {"status": "INVALID_REQUEST", "reason": reason, "effects": "NONE"}
-        if action in {"start", "save_plan", "decide"}:
+        if isinstance(exc, LoopInputError):
+            result["input_error"] = exc.input_error
+        if action in {"start", "save_plan", "decide", "decide_continue", "decide_complete"}:
             guidance = {
                 "LOOP_INITIAL_PLAN_ID_REQUIRED": "Set plan.initial_plan.plan_id to a short ASCII identifier.",
                 "LOOP_INITIAL_PLAN_MUST_PRECEDE_WORK": "Omit revision and stage_evidence from the initial plan.",

@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "86738a89bb612d6aa3cbc6fb1e071c76b41d666e1a4a83dae1bd9fb9d2e1b84e",
+  "source_fingerprint": "55ec7a002bfd129c4f7bc887709056f9f1967e47bfcb64d829b2eaa7bc56062b",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "9f4ade298dddb4c333f48fd27f4ba8e97975b06680102c5cba306212fc825ba8",
+    "docs/component-library.v1.json": "c577d85cf6516cd9e71bdbcb11b5bed519e686f8ae85c1dbc48ebe0921f93c72",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -53,14 +53,14 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "dc8d223ac5071e13424185207b7a30e123d0d00c0307c8388e4174ed2ba28e66",
+    "src/bct/loop_turns.py": "18e0f0ea05f3c0d635570fc976766bad85af4f86b7ef6f8ee19cbb2bcc7ca1e4",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
-    "src/bct/mcp_server.py": "afba05733be531bbb9b9a3ce1a99e77c45eede84eec2639c2702bee15c0025b9",
+    "src/bct/mcp_server.py": "117e6a7fc976ff1762525f5242e1bcc2cc2f2d7582ac764fa1fa23bdef8edbd0",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "f770080d682ee73e75f13f35d8d6f689656d26f4921cf24f0165d503493d3d15",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "62c14ee9a25f831196e44cb723da68f2574454d98be0abe645e5c891667da63a",
+    "src/bct/persistent_loop_runtime.py": "6167adc13f2c54f9ac298e5b57918811ee85c6826ca8a368e57254e8ee6878dc",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -1490,7 +1490,7 @@
             "symbol": "bct_loop_recipe (official LOOP public adapter)"
           }
         ],
-        "contract": "LOOP saves the original user instruction, direction, and completion conditions. The Watch binds to the exact RCC turn before dispatch. In the connector-compatible solo entry the Manager is the only node. An initial roadmap can be stored atomically with the solo objective before Watch registration. Stages cover original requirements, prerequisite receipts permit ordered work, and the same plan ID carries result-based revisions. Completion checks each original requirement and its pinned executed test receipt. Supervised and legacy plans remain readable and retain their existing completion rules.",
+        "contract": "LOOP saves the original user instruction, direction, and completion conditions. The Watch binds to the exact RCC turn before dispatch. In the connector-compatible solo entry the Manager is the only node. An initial roadmap can be stored atomically with the solo objective before Watch registration. Stages cover original requirements, prerequisite receipts permit ordered work, and the same plan ID carries result-based revisions. Solo decision actions supply an explicit continuation or completion route. Invalid input identifies the field and expected shape. Completion checks each original requirement and its pinned executed test receipt. Supervised and legacy plans remain readable and retain their existing completion rules.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",

@@ -610,7 +610,7 @@ class LoopTurns:
 
     def decide(self, loop_id, turn, conversation_key, *, decision):
         route = decision.get("route")
-        if route not in {"continue", "wait", "handoff", "return", "blocked", "complete"}:
+        if not isinstance(route, str) or route not in {"continue", "wait", "handoff", "return", "blocked", "complete"}:
             raise LoopContractError("LOOP_DECISION_INVALID")
         summary = _text(decision.get("result"), 4000)
         next_instruction = _text(decision.get("next_instruction"), 2000) if route != "complete" else ""

@@ -7,7 +7,9 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Coroutine
+from typing import Annotated, Any, Callable, Coroutine
+
+from pydantic import Field
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
@@ -745,7 +747,12 @@ def build_mcp(
         title="LOOP",
         description=(
             "For a solo request in BCT Control use action=prepare_solo then action=start_solo. "
-            "For solo start, pass plan.completion_conditions and plan.initial_plan as described by outline. "
+            "For solo start, supply plan.completion_conditions as an object keyed by requirement ID, each "
+            "with description, exact unittest test_target and full Git source_head. Omit top-level "
+            "completion_conditions when using plan.completion_conditions. Include plan.initial_plan. "
+            "For solo continuation call decide_continue with turn_decision.result, next_instruction and operation_refs. "
+            "For completion call decide_complete with turn_decision.result, condition_evidence and exact PASS operation_refs. "
+            "Both calls need loop_id, turn and conversation_key. Ordinary decide uses turn_decision.route, not action. "
             "Confirm status is WATCHING and a saved plan exists for the current turn before performing work. "
             "LOOP — the official BCT single persistent Loop Recipe. Start saves the original "
             "instruction, Direction, overall plan and completion conditions. In an ordinary RCC "
@@ -796,7 +803,12 @@ def build_mcp(
         inheritance_task_id: str = "",
         overall_plan: str = "", completion_conditions: dict[str, str | dict[str, str]] | None = None,
         turn: int = 0, plan_id: str = "", expected_revision: int = 0,
-        plan: dict[str, Any] | None = None, turn_decision: dict[str, Any] | None = None,
+        plan: Annotated[dict[str, Any] | None, Field(description=(
+            "Start_solo: object with completion_conditions and initial_plan. "
+            "Save_plan: object with stages, active_stage_id, and evidence-based revision on later turns."))] = None,
+        turn_decision: Annotated[dict[str, Any] | None, Field(description=(
+            "Object with result, next_instruction for continuing, operation_refs as an array of IDs "
+            "and condition_evidence for completion. For action decide only, include route."))] = None,
         progress: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return await persistent_loop_command(loop_recipe_runtime, **locals())
