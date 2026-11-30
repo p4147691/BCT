@@ -142,6 +142,16 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(bad["reason"], reason)
                         self.assertEqual(bad["source_observation"]["phase"], "prepare")
                         self.assertEqual(bad["source_observation"]["rejected_matches"][0]["conversation_key"], MANAGER)
+                    with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
+                               return_value={**observed, "latestUserSha256": "a" * 64}):
+                        mismatch = (await server.call_tool("bct_loop_recipe", {
+                            "action": "prepare_solo", "work_id": arguments["work_id"],
+                            "instruction_text": prompt,
+                        })).structured_content
+                    self.assertEqual(mismatch["reason"], "LOOP_START_SOURCE_NOT_FOUND")
+                    hashes = mismatch["source_observation"]["hash_comparison"]
+                    self.assertIn(_rcc_submitted_text_sha256(source), hashes["submitted_sha256"])
+                    self.assertEqual(hashes["nonmatching_observation_count"], 1)
                 self.assertEqual(prepared.get("status"), "PREPARED", prepared)
                 self.assertEqual(prepared["effects"], "NONE_READ_ONLY")
                 self.assertEqual(prepared["manager"]["conversation_key"], MANAGER)

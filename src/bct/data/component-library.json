@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "866ca770cc806bf8a3a8daf6bb4311bc3bbaccac5069e2f3554cb2b6412c3381",
+  "source_fingerprint": "89dc03424eff4e4a4bba7d9bfb02b46718118d7da6d0778acc7ce896d7781596",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
     "docs/component-library.v1.json": "e8b9995461cfbae36681ea9944a7dd60b71d7f84cd1172b750d336e8a3b24e87",
@@ -60,7 +60,7 @@
     "src/bct/monitor_runtime.py": "f770080d682ee73e75f13f35d8d6f689656d26f4921cf24f0165d503493d3d15",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "7ea2adaaa78179c96a54cef62b9fae3c0753603c90da81a2af2afc01cea8e627",
+    "src/bct/persistent_loop_runtime.py": "1c2454f35167c49c510fd56994425051e1458f5609ae4277c133e89c74680cf3",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",

@@ -28,6 +28,15 @@
     },
     {
       "type": "assertJs",
+      "expression": "(async()=>{const unit=document.querySelector('[data-content-search-unit-key=\"u1:user\"]');const outer=document.createElement('div');outer.setAttribute('data-chatgpt-search-unit-key','u1:user');unit.before(outer);outer.append(unit);const r=await window.__rccRead();if(r.latestUserTextOccurrenceCount!==1 || r.responseSourceUserTextOccurrenceCount!==1 || r.latestUserTurnKey!=='u1:user') throw Error(JSON.stringify(r));return true;})()",
+      "message": "Nested semantic wrappers with the same key must count once"
+    },
+    {
+      "type": "goto",
+      "file": "fixture.html"
+    },
+    {
+      "type": "assertJs",
       "expression": "(async()=>{const unit=document.querySelector('[data-content-search-unit-key=\"u1:user\"]');unit.removeAttribute('data-content-search-unit-key');unit.setAttribute('data-chatgpt-search-unit-key','u1:user');const r=await window.__rccRead();return r.ok===true && r.latestUserTurnKey==='u1:user' && r.latestUserTextOccurrenceCount===1 && r.responseSourceUserTextOccurrenceCount===1;})()",
       "message": "A semantic ChatGPT user unit and its nested bubble are one user turn"
     },

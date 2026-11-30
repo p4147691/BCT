@@ -70,6 +70,21 @@ function canonicalMessageUnit(node, role) {
   const semanticSelector =
     `[data-content-search-unit-key$=":${role}"],[data-chatgpt-search-unit-key$=":${role}"]`;
   const unit = node.closest(semanticSelector);
+  if (unit && role === 'user') {
+    // ChatGPT can nest its search unit in a second wrapper carrying the
+    // same user key. Collapse only this ancestor chain, never sibling turns.
+    const key = unit.getAttribute('data-content-search-unit-key')
+      || unit.getAttribute('data-chatgpt-search-unit-key');
+    let canonical = unit;
+    for (let parent = unit.parentElement?.closest(semanticSelector); parent;
+         parent = parent.parentElement?.closest(semanticSelector)) {
+      const parentKey = parent.getAttribute('data-content-search-unit-key')
+        || parent.getAttribute('data-chatgpt-search-unit-key');
+      if (parentKey !== key) break;
+      canonical = parent;
+    }
+    return canonical;
+  }
   if (unit) return unit;
   if (role === 'assistant') return node;
   return node.closest('[data-message-author-role="user"]')

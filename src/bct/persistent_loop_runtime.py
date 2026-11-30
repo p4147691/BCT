@@ -147,8 +147,10 @@ class PersistentLoopCoordinator:
                       "BCT Control " + rendered, paragraphs, "BCT Control " + paragraphs)
         texts = {_rcc_submitted_text_sha256(value): value for value in candidates}
         rejections = []
+        nonmatching_observations = 0
 
         def read(key):
+            nonlocal nonmatching_observations
             try:
                 target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
                 observed = service.latest(
@@ -178,6 +180,10 @@ class PersistentLoopCoordinator:
                                    "latest_user_turn_key": turn_key if isinstance(turn_key, str) else None,
                                    "matching_user_units": count if type(count) is int else None,
                                    "completed_latest_user_turn_key": completed if isinstance(completed, str) else None})
+            else:
+                observed_sha = observed.get("latestUserSha256")
+                if isinstance(observed_sha, str) and re.fullmatch(r"[a-f0-9]{64}", observed_sha):
+                    nonmatching_observations += 1
             return None
 
         def read_candidates():
@@ -191,7 +197,9 @@ class PersistentLoopCoordinator:
                 reason = reasons.pop()
             else:
                 reason = "LOOP_START_SOURCE_AMBIGUOUS" if matches or rejections else "LOOP_START_SOURCE_NOT_FOUND"
-            raise LoopSourceError(reason, rejections, len(matches))
+            raise LoopSourceError(reason, rejections, len(matches),
+                                  {"submitted_sha256": list(texts), "nonmatching_observation_count": nonmatching_observations}
+                                  if reason == "LOOP_START_SOURCE_NOT_FOUND" else None)
         return matches[0]
 
     async def prepare_start(self, *, work_id, instruction, solo=False):
@@ -797,9 +805,11 @@ class PersistentLoopCoordinator:
 
 
 class LoopSourceError(LoopContractError):
-    def __init__(self, reason, rejections, accepted_count):
+    def __init__(self, reason, rejections, accepted_count, hash_comparison=None):
         super().__init__(reason)
         self.diagnostics = {"rejected_matches": rejections, "accepted_count": accepted_count}
+        if hash_comparison is not None:
+            self.diagnostics["hash_comparison"] = hash_comparison
 
 
 class LoopInputError(LoopContractError):
