@@ -77,6 +77,23 @@ class ProtectedRccRouteTests(unittest.TestCase):
         return ri.rollback(op,authorization=approve,live=self.live,
                            manifest_file=self.policy_manifest,journal_root=self.journal)
 
+    def test_solo_source_release_is_pinned_for_the_same_id_install_lifecycle(self):
+        digest = "031ef5c65a808e0a15ff8e687c88e96d31d9fbd3c2f7092044e0fc9a35084655"
+        operations = ("inspect", "install", "rollback", "verify-installed")
+        routes = [DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest)
+                  for action in operations]
+        for route in routes:
+            self.assertEqual(route, routes[0])
+            self.assertEqual(route["pinned_manifest_sha256"], digest)
+            self.assertEqual(route["live"], ri.EXACT_INSTALLED)
+            self.assertEqual(route["candidate_version"], "1.0.70")
+            self.assertEqual(route["installed_version"], "1.0.70")
+            self.assertIn("RCC_SOLO_SOURCE_IDENTITY_20261201", str(route["manifest_file"]))
+            self.assertNotEqual(route["journal_root"], ri.COMPOSER_REBIND_JOURNAL)
+        other = DeployFeature._rcc_route_config("rcc-install-composer-rebind", "0" * 64)
+        self.assertNotEqual(other["pinned_manifest_sha256"], "0" * 64)
+        self.assertNotEqual(other["manifest_file"], routes[0]["manifest_file"])
+
     def test_pr388_versioned_61_candidate_and_legacy_route_remain_separate(self):
         old_route = DeployFeature._rcc_route_config("rcc-inspect")
         new_route = DeployFeature._rcc_route_config("rcc-inspect-pr388")
