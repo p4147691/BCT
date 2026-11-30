@@ -200,7 +200,7 @@ class PersistentLoopCoordinator:
                 "source_user_sha256": source_sha}
 
     async def start_from_chat(self, *, work_id, instruction, direction, overall_plan, conditions,
-                              entry_context_id="", solo=False):
+                              entry_context_id="", solo=False, initial_plan=None):
         work = self.commands._owned_work(work_id)
         if solo and not entry_context_id:
             raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
@@ -209,6 +209,8 @@ class PersistentLoopCoordinator:
         if max(len(instruction.strip()), len(direction.strip())) > 12000:
             raise LoopContractError("LOOP_CONTEXT_TOO_LONG")
         LoopTurns.validate_plan(overall_plan, conditions)
+        if initial_plan is not None:
+            LoopTurns.normalize_initial_plan(initial_plan, conditions)
         if entry_context_id:
             if not re.fullmatch(r"loop-entry-[a-f0-9]{32}", entry_context_id):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
@@ -265,6 +267,7 @@ class PersistentLoopCoordinator:
             turns.start, work=work, loop_id=loop_id, task_id=task_id, context=context,
             overall_plan=overall_plan, conditions=conditions,
             replace_observed_first_watch=bool(entry_context_id) and not solo, solo=solo,
+            initial_plan=initial_plan,
         )
         if started["turn"] is None:
             topology = await self.configure_topology(
@@ -820,6 +823,7 @@ async def persistent_loop_command(
     coordinator = PersistentLoopCoordinator(runtime)
     commands = coordinator.commands
     turns = LoopTurns(runtime.bct.store)
+    initial_plan = None
     try:
         if action == "prepare_solo":
             action, solo = "prepare", True
@@ -833,6 +837,7 @@ async def persistent_loop_command(
                 key: {**item, "planning_protocol": EVIDENCE_PLAN_PROTOCOL}
                 for key, item in conditions.items()
             }
+            initial_plan = plan.get("initial_plan")
             action, solo = "start", True
         if action == "outline":
             return {
@@ -843,9 +848,11 @@ async def persistent_loop_command(
                 ],
                 "solo": {
                     "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work.",
-                    "start": "Use action=start_solo with its entry_context_id and plan.completion_conditions. "
+                    "start": "Use action=start_solo with its entry_context_id and plan.completion_conditions. Include plan.initial_plan with plan_id, active_stage_id and stages. "
                              "Give each original requirement an ID, description, exact test_target and source_head. "
-                             "Omit manager, supervisor and topology IDs. Read status before executing.",
+                             "Each stage needs id, depends_on, goal, work, deliverable, acceptance and requirements. "
+                             "Omit manager, supervisor and topology IDs. Before work, confirm WATCHING and a saved plan for this turn. "
+                             "If the plan was omitted, save_plan with top-level plan_id, expected_revision=0, turn and conversation_key.",
                     "planner": EVIDENCE_PLAN_PROTOCOL,
                 },
                 "manager_decisions": ["continue", "wait", "handoff", "blocked", "complete"],
@@ -884,7 +891,7 @@ async def persistent_loop_command(
                 return await coordinator.start_from_chat(
                     work_id=work_id, instruction=instruction_text, direction=direction_text,
                     overall_plan=overall_plan, conditions=completion_conditions,
-                    entry_context_id=entry_context_id, solo=solo,
+                    entry_context_id=entry_context_id, solo=solo, initial_plan=initial_plan,
                 )
             if solo:
                 raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
@@ -975,4 +982,23 @@ async def persistent_loop_command(
             raise LoopContractError("LOOP_USE_ARM_SAVE_PLAN_AND_DECIDE")
         raise LoopContractError("LOOP_ACTION_INVALID")
     except (LoopContractError, KeyError, ValueError) as exc:
-        return {"status": "INVALID_REQUEST", "reason": str(exc), "effects": "NONE"}
+        reason = str(exc)
+        result = {"status": "INVALID_REQUEST", "reason": reason, "effects": "NONE"}
+        if action in {"start", "save_plan", "decide"}:
+            guidance = {
+                "LOOP_INITIAL_PLAN_ID_REQUIRED": "Set plan.initial_plan.plan_id to a short ASCII identifier.",
+                "LOOP_INITIAL_PLAN_MUST_PRECEDE_WORK": "Omit revision and stage_evidence from the initial plan.",
+                "LOOP_PLAN_STAGES_REQUIRED": "Put a nonempty stages list in the plan.",
+                "LOOP_PLAN_ACTIVE_STAGE_INVALID": "Set active_stage_id to an ID in stages.",
+                "LOOP_PLAN_REQUIREMENTS_INCOMPLETE": "Map every original requirement ID to at least one stage.",
+                "LOOP_PLAN_ID_INVALID": "Supply top-level plan_id (1–80 ASCII letters, digits, or _ . : -).",
+                "LOOP_PLAN_OBJECT_REQUIRED": "Supply a top-level plan object with stages and active_stage_id.",
+                "LOOP_DETAIL_PLAN_REQUIRED": "Call save_plan for this turn and check its saved revision before decide.",
+                "LOOP_TURN_PREPARING": "Read status until the same turn reaches WATCHING before retrying this call.",
+                "LOOP_TURN_NOT_CURRENT_OR_READY": "Read status and use the exact active turn and conversation_key. "
+                    "Do not resend the original message or retry a closed turn.",
+                "LOOP_PLAN_REVISION_STALE": "Read status and use the latest revision as expected_revision.",
+            }
+            if reason in guidance:
+                result["next_action"] = guidance[reason]
+        return result

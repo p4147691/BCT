@@ -140,10 +140,11 @@ class LoopTurnTests(unittest.TestCase):
             if self._testMethodName.endswith("_evidence"):
                 for condition in conditions.values():
                     condition["planning_protocol"] = "evidence-v1"
+        initial = self._summary_roadmap() if self._testMethodName == "test_solo_planning_after_evidence" else None
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
                          context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
                          overall_plan="overall", conditions=conditions,
-                         solo=self._testMethodName.startswith("test_solo"))
+                         solo=self._testMethodName.startswith("test_solo"), initial_plan=initial)
         with self.store.transaction() as db:
             db.execute("INSERT INTO conversation_network_projects VALUES('network','Loop',1,0,0)")
             db.execute("""INSERT INTO conversation_network_conversations
@@ -310,6 +311,17 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual(saved["plan"]["plan"]["stages"], [stage])
         self.assertEqual(self.ops.calls, before)
 
+    @staticmethod
+    def _summary_roadmap():
+        locate = {"id": "locate", "goal": "Find the correct input", "work": "Check current.txt first",
+                  "deliverable": "Verified source", "acceptance": "Read a source containing a title and integers",
+                  "requirements": ["title", "value"], "depends_on": []}
+        publish = {"id": "publish", "goal": "Produce the summary", "work": "Use the verified source",
+                   "deliverable": "summary.txt",
+                   "acceptance": "Pinned tests prove the preserved title and correct total",
+                   "requirements": ["title", "value"], "depends_on": ["locate"]}
+        return {"plan_id": "report", "stages": [locate, publish], "active_stage_id": "locate"}
+
     def _planning_scenario(self, *, evidence):
         from bct.features.files import FileReadFeature
         from bct.features.tests import TestFeature
@@ -327,13 +339,7 @@ class LoopTurnTests(unittest.TestCase):
         incoming = self.root / "incoming.txt"
         incoming.write_text("Weekly totals\n8\n9", encoding="utf-8")
         read = FileReadFeature()
-        locate = {"id": "locate", "goal": "Find the correct input", "work": "Check current.txt first",
-                  "deliverable": "Verified source", "acceptance": "Read a source containing a title and integers",
-                  "requirements": ["title", "value"], "depends_on": []}
-        publish = {"id": "publish", "goal": "Produce the summary", "work": "Use the verified source",
-                   "deliverable": "summary.txt",
-                   "acceptance": "Pinned tests prove the preserved title and correct total",
-                   "requirements": ["title", "value"], "depends_on": ["locate"]}
+        locate, publish = self._summary_roadmap()["stages"]
         optimistic = dict(PLAN, steps="Write summary from current.txt", verification="Check the result")
         first = {"stages": [locate, publish], "active_stage_id": "locate"} if evidence else optimistic
         if evidence:
@@ -343,7 +349,13 @@ class LoopTurnTests(unittest.TestCase):
             with self.assertRaisesRegex(LoopContractError, "LOOP_PLAN_PREREQUISITE_EVIDENCE_REQUIRED"):
                 self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0,
                     plan={**first, "active_stage_id": "publish"})
-        before = self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0, plan=first)
+        if evidence:
+            before = self.turns.status("loop")
+            self.assertEqual(before["turn"]["state"], "WATCHING")
+            self.assertEqual(before["plan"]["revision"], 1)
+            self.assertEqual(before["plan"]["plan"]["active_stage_id"], "locate")
+        else:
+            before = self.turns.save_plan("loop", 1, OWNER, plan_id="report", expected_revision=0, plan=first)
         listing = run(read, "find-input", {"operation": "directory_tree", "path": str(self.root), "depth": 1})
         self.assertIn("incoming.txt", json.dumps(listing.output))
         self.assertNotIn("current.txt", json.dumps(listing.output))

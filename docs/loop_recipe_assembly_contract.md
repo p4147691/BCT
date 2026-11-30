@@ -102,6 +102,15 @@ shows the preceding decision and its receipts, along with the original
 artifact or result in 'condition_evidence' and its fresh exact test operation
 in 'operation_refs'. Legacy plans remain readable.
 
+For the cached BCT Control contract, pass the first roadmap at
+`plan.initial_plan` on `start_solo`. It contains `plan_id`, `active_stage_id`
+and `stages`. The Core saves revision 1 with the objective before registering
+the first Watch. Confirm both the saved plan for the current turn and
+`WATCHING` before executing. Clients using separate `save_plan` pass
+`plan_id`, `turn`, `conversation_key` and `expected_revision` at the top
+level. On `LOOP_TURN_PREPARING`, read status before retrying the tool call.
+Never resubmit the original chat message to recover a tool error.
+
 ### Manager-only software verification (opt-in)
 
 For ordinary software implementation and testing, call 'bct_loop_recipe'

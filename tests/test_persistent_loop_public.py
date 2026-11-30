@@ -74,6 +74,11 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 arguments.update(action="start_solo", plan={"completion_conditions": {
                     "result": {"description": "Result independently verified.",
                                "test_target": "checks.test_result", "source_head": "a" * 40}
+                }, "initial_plan": {
+                    "plan_id": "report", "active_stage_id": "verify",
+                    "stages": [{"id": "verify", "depends_on": [], "goal": "Verify the requested result",
+                                "work": "Check the input", "deliverable": "Report",
+                                "acceptance": "Pinned test passes", "requirements": ["result"]}],
                 }})
             async def configure(coordinator, *, loop_id, **kwargs):
                 project = coordinator.commands.status(loop_id=loop_id)["context"]["network_project_id"]
@@ -127,6 +132,18 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(started["objective"]["remaining_requirements"], ["result"])
                     self.assertEqual(started["objective"]["completion_conditions"]["result"]["planning_protocol"],
                                      "evidence-v1")
+                    self.assertEqual(started["plan"]["plan_id"], "report")
+                    self.assertEqual(started["plan"]["revision"], 1)
+                    save = {"action": "save_plan", "loop_id": started["objective"]["loop_id"],
+                            "turn": 1, "conversation_key": MANAGER, "expected_revision": 1}
+                    invalid = (await server.call_tool("bct_loop_recipe", {**save, "plan": {}})).structured_content
+                    self.assertEqual(invalid["reason"], "LOOP_PLAN_ID_INVALID")
+                    self.assertIn("top-level plan_id", invalid["next_action"])
+                    pending = (await server.call_tool("bct_loop_recipe", {
+                        **save, "plan_id": "report", "plan": start["plan"]["initial_plan"],
+                    })).structured_content
+                    self.assertEqual(pending["reason"], "LOOP_TURN_PREPARING")
+                    self.assertIn("WATCHING", pending["next_action"])
                 self.assertEqual(started["turn"]["state"], "PREPARING")
                 self.assertIsNone(started["turn"]["send_operation_id"])
                 with patch.object(LoopTurnRunner, "register_initial_watch",

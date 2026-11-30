@@ -745,7 +745,8 @@ def build_mcp(
         title="LOOP",
         description=(
             "For a solo request in BCT Control use action=prepare_solo then action=start_solo. "
-            "Use the existing plan field to pass plan.completion_conditions; outline describes this route. "
+            "For solo start, pass plan.completion_conditions and plan.initial_plan as described by outline. "
+            "Confirm status is WATCHING and a saved plan exists for the current turn before performing work. "
             "LOOP — the official BCT single persistent Loop Recipe. Start saves the original "
             "instruction, Direction, overall plan and completion conditions. In an ordinary RCC "
             "chat, first call prepare with the existing work_id and verbatim latest user "

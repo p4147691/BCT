@@ -132,12 +132,16 @@ class LoopTurns:
             LoopRecipeLedger(store)
 
     def start(self, *, work, loop_id, task_id, context, overall_plan, conditions,
-              replace_observed_first_watch=False, solo=False):
+              replace_observed_first_watch=False, solo=False, initial_plan=None):
         if type(solo) is not bool or (solo and context[3]) or (not solo and not context[3]):
             raise LoopContractError("LOOP_SOLO_TOPOLOGY_INVALID")
         if not _ID.fullmatch(loop_id) or not _ID.fullmatch(task_id):
             raise LoopContractError("LOOP_RUN_IDENTITY_REQUIRED")
         overall_plan, conditions_json = self.validate_plan(overall_plan, conditions)
+        if initial_plan is not None:
+            if not solo or not _uses_evidence_plan(conditions):
+                raise LoopContractError("LOOP_INITIAL_PLAN_REQUIRES_SOLO_EVIDENCE")
+            initial_plan = self.normalize_initial_plan(initial_plan, conditions)
         now = time.time()
         with self.store.transaction() as db:
             self._check_owner(db, {"work_id": work.work_id,
@@ -175,7 +179,26 @@ class LoopTurns:
                                                 work.assignment_epoch, overall_plan, conditions_json))
                 if solo:
                     db.execute("INSERT INTO loop_recipe_solo(loop_id) VALUES(?)",(loop_id,))
+                if initial_plan is not None:
+                    db.execute("INSERT INTO loop_recipe_detail_plans VALUES(?,?,1,1,'MANAGER',?)",
+                               (loop_id, initial_plan["plan_id"], json.dumps(initial_plan["value"])))
+            if run and initial_plan is not None:
+                first = db.execute("""SELECT plan_id,plan_json FROM loop_recipe_detail_plans
+                    WHERE loop_id=? AND turn=1 AND revision=1 AND actor='MANAGER'""",
+                    (loop_id,)).fetchone()
+                if (first is None or first["plan_id"] != initial_plan["plan_id"]
+                        or json.loads(first["plan_json"]) != initial_plan["value"]):
+                    raise LoopContractError("LOOP_INITIAL_PLAN_CONFLICT")
         return self.status(loop_id)
+
+    @staticmethod
+    def normalize_initial_plan(value, conditions):
+        if not isinstance(value, dict) or not isinstance(value.get("plan_id"), str) or not _ID.fullmatch(value["plan_id"]):
+            raise LoopContractError("LOOP_INITIAL_PLAN_ID_REQUIRED")
+        plan = _evidence_plan(value, conditions)
+        if plan["stage_evidence"] or "revision" in plan:
+            raise LoopContractError("LOOP_INITIAL_PLAN_MUST_PRECEDE_WORK")
+        return {"plan_id": value["plan_id"], "value": plan}
 
     @staticmethod
     def _supersede_observed_first_watch(db, work, manager, now):
@@ -370,7 +393,10 @@ class LoopTurns:
                   "node_recovery": recovery, "supervisor_return_evidence": supervisor_return_evidence}
         if _uses_evidence_plan(objective["completion_conditions"]):
             result["planning_guidance"] = (
-                "Read the original request, requirements and prior receipts. Before work, save one "
+                "Read the original request, requirements and prior receipts. Do not execute until "
+                "this turn is WATCHING and its saved plan is visible in status. If needed, call save_plan "
+                "with top-level turn, conversation_key, plan_id and expected_revision, then check the "
+                "returned plan.turn and plan.revision. Save one "
                 "stage for a small request or ordered stages when needed. Link each stage's requirements "
                 "to its deliverable and acceptance; check material uncertainty first. Use the same plan_id "
                 "on later turns. Save revision.observed, revision.next_action and operation_refs or the "
@@ -489,14 +515,19 @@ class LoopTurns:
         objective = self._objective(db, loop_id)
         self._check_owner(db, objective)
         current = self._current(db, loop_id)
+        if (current is not None and current["turn"] == turn
+                and current["conversation_key"] == conversation_key and current["state"] == "PREPARING"):
+            raise LoopContractError("LOOP_TURN_PREPARING")
         if (current is None or current["turn"] != turn or current["conversation_key"] != conversation_key
                 or current["state"] != "WATCHING" or current["decision_json"]):
             raise LoopContractError("LOOP_TURN_NOT_CURRENT_OR_READY")
         return objective, current
 
     def save_plan(self, loop_id, turn, conversation_key, *, plan_id, expected_revision, plan):
-        if not _ID.fullmatch(plan_id) or not isinstance(plan, dict):
-            raise LoopContractError("LOOP_DETAIL_PLAN_REQUIRED")
+        if not isinstance(plan_id, str) or not _ID.fullmatch(plan_id):
+            raise LoopContractError("LOOP_PLAN_ID_INVALID")
+        if not isinstance(plan, dict):
+            raise LoopContractError("LOOP_PLAN_OBJECT_REQUIRED")
         with self.store.transaction() as db:
             objective, current = self._working_turn(db, loop_id, turn, conversation_key)
             conditions = json.loads(objective["conditions_json"])
