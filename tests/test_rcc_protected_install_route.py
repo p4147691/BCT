@@ -94,6 +94,20 @@ class ProtectedRccRouteTests(unittest.TestCase):
         self.assertNotEqual(other["pinned_manifest_sha256"], "0" * 64)
         self.assertNotEqual(other["manifest_file"], routes[0]["manifest_file"])
 
+    def test_nested_user_release_keeps_its_own_manifest_and_journal(self):
+        digest = "75a4b5608df1dcbc2a023d8d342e2ad0d1bf8965ffbc729978a5ff98dd42eb80"
+        route = DeployFeature._rcc_route_config("rcc-inspect-composer-rebind", digest)
+        for action in ("install", "verify-installed", "rollback"):
+            self.assertEqual(DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest), route)
+        self.assertEqual(route["pinned_manifest_sha256"], digest)
+        self.assertEqual(route["live"], ri.EXACT_INSTALLED)
+        self.assertEqual((route["installed_version"], route["candidate_version"]), ("1.0.70", "1.0.70"))
+        self.assertIn("RCC_NESTED_USER_SOURCE_20261201", str(route["manifest_file"]))
+        previous = DeployFeature._rcc_route_config("rcc-install-composer-rebind",
+            "031ef5c65a808e0a15ff8e687c88e96d31d9fbd3c2f7092044e0fc9a35084655")
+        self.assertNotEqual(previous["journal_root"], route["journal_root"])
+        self.assertNotEqual(previous["manifest_file"], route["manifest_file"])
+
     def test_pr388_versioned_61_candidate_and_legacy_route_remain_separate(self):
         old_route = DeployFeature._rcc_route_config("rcc-inspect")
         new_route = DeployFeature._rcc_route_config("rcc-inspect-pr388")

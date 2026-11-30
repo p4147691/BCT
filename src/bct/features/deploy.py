@@ -266,6 +266,14 @@ class DeployFeature:
     def _rcc_route_config(operation: str, manifest_sha256: str = "") -> dict[str, Any]:
         """Choose one immutable release without weakening prior install receipts."""
         from bct import rcc_protected_install as rcc
+        nested_user_manifest = "75a4b5608df1dcbc2a023d8d342e2ad0d1bf8965ffbc729978a5ff98dd42eb80"
+        if operation.endswith("-composer-rebind") and manifest_sha256 == nested_user_manifest:
+            stage = Path(r"D:\BCT\data\RCC_NESTED_USER_SOURCE_20261201")
+            return {"pinned_manifest_sha256": nested_user_manifest, "live": rcc.EXACT_INSTALLED,
+                    "candidate": stage / "candidate", "backup_source": stage / "rollback",
+                    "manifest_file": stage / "release_manifest_immutable.json",
+                    "journal_root": Path(r"D:\BCT\runtime\backups\rcc-guarded-install-nested-user"),
+                    "candidate_version": "1.0.70", "installed_version": "1.0.70"}
         solo_source_manifest = "031ef5c65a808e0a15ff8e687c88e96d31d9fbd3c2f7092044e0fc9a35084655"
         if operation.endswith("-composer-rebind") and manifest_sha256 == solo_source_manifest:
             stage = Path(r"D:\BCT\data\RCC_SOLO_SOURCE_IDENTITY_20261201")
