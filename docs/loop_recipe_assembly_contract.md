@@ -264,6 +264,11 @@ The selected read requests a snapshot of the existing document observer.
 `UNARMED`, `ARMED`, `PROVISIONAL`, `AWAITING_REPLACEMENT`, `KEY_OBSERVED`, `BOUND` and `RELEASED`
 describe its state at read time. RELEASED can include an allowlisted
 `firstSubmitReleaseReason` such as EXPIRED or UNSEEN_USER_REMOVED.
+The first-submit observer ties a terminal turn state or a visible reply action
+to the original first user turn. The two release reasons are
+`TERMINAL_TURN_STATE` and `TERMINAL_REPLY_ACTION`. Earlier receipts use
+`TERMINAL` for either condition. During a replacement, an unrelated turn's
+status or toolbar can coexist with the pending first user turn.
 `first_submit_proof_state` records whether the reply omitted the proof,
 included a rejected proof, or supplied one that passed the Core envelope checks.
 The submitted hash match is recorded separately.

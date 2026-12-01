@@ -262,51 +262,14 @@ function lastAssistantNode() {
 }
 
 
+const turnWrapperSelector = '[data-turn-key],[data-content-search-turn-key],[data-testid^="conversation-turn-"]';
+const copyActionSelector = 'button[data-testid*="copy"],button[aria-label="Copy"],'
+  + 'button[aria-label="복사"],button[aria-label="복사하기"]';
+
 function hasCompletionAction() {
-
-
   const node = lastAssistantNode();
-
-
-  if (!node) return false;
-
-
-  const selectors = [
-
-
-    'button[data-testid="copy-turn-action-button"]',
-
-
-    'button[data-testid*="copy"]',
-
-
-    'button[aria-label="Copy"]',
-
-
-    'button[aria-label="\uBCF5\uC0AC"]',
-
-
-    'button[aria-label="\uBCF5\uC0AC\uD558\uAE30"]'
-
-
-  ];
-
-
-  const scope = node.closest('[data-turn-key], [data-content-search-turn-key], [data-testid^="conversation-turn-"]') || node.parentElement || node;
-
-
-  return selectors.some((selector) => {
-
-
-    const button = scope.querySelector(selector);
-
-
-    return !!button;
-
-
-  });
-
-
+  const scope = node?.closest(turnWrapperSelector) || node?.parentElement || node;
+  return !!scope?.querySelector(copyActionSelector);
 }
 
 
@@ -862,6 +825,34 @@ function observeFirstSubmitKey(record, keyed, temporary, conversation) {
   return '';
 }
 
+// A completed progress fragment, hidden toolbar or another turn can coexist
+// with the first user's temporary removal. Only its own turn may retire proof.
+function firstSubmitTerminalReason(turnKey, user, saved) {
+  if (!firstSubmitKey.test(turnKey)) return '';
+  const root = conversationObserveRoot();
+  if (!root) return '';
+  const id = turnKey.slice(0, -':0:user'.length);
+  const turn = user?.closest(turnWrapperSelector)
+    || root.querySelector(`[data-turn-key="${id}"],[data-content-search-turn-key="${id}"]`);
+  const assistant = lastAssistantNode();
+  const replyTurn = assistant?.closest(turnWrapperSelector);
+  const ownReply = assistant && root.contains(assistant) && ((turn && replyTurn === turn)
+    || (messageUnitIdentity(assistant).split(':')[0] === id && (!replyTurn || turnIdentity(replyTurn) === id)));
+  const scope = turn || user || (ownReply && assistant);
+  if (!scope || !root.contains(scope) || scope.closest('[hidden],[inert],[aria-hidden="true"]')) return '';
+  const state = scope.getAttribute('data-talvt-turn-state') || user?.getAttribute('data-talvt-turn-state');
+  if (['interrupted', 'error', 'failed', 'cancelled', 'canceled'].includes(state)) return 'TERMINAL_TURN_STATE';
+  if (state === 'complete' && (saved || ownReply) && !isGenerating()) return 'TERMINAL_TURN_STATE';
+  if (!ownReply || isGenerating()) return '';
+  const excluded = '[hidden],[inert],[aria-hidden="true"],pre,code,details,[data-message-author-role="tool"]';
+  const action = [...(replyTurn || assistant).querySelectorAll(copyActionSelector)].some(button =>
+    button.closest(turnWrapperSelector) === replyTurn && !button.closest(excluded)
+    && (assistant.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+    && (!button.dataset.testid || button.dataset.testid === 'copy-turn-action-button')
+    && (button.checkVisibility?.({opacityProperty: true, visibilityProperty: true}) ?? isVisible(button)));
+  return action ? 'TERMINAL_REPLY_ACTION' : '';
+}
+
 function sampleFirstSubmit() {
   const record = firstSubmit;
   if (!record) return;
@@ -872,8 +863,6 @@ function sampleFirstSubmit() {
   if ((record.key && key !== record.key)
       || (!key && !temporary && (path !== '/' || record.temporary))
       || (temporary && record.temporary && record.temporary !== temporary)) return forgetFirstSubmit('ROUTE_CHANGED');
-  if (document.querySelector('[data-talvt-turn-state="complete"],[data-talvt-turn-state="interrupted"],[data-talvt-turn-state="error"],[data-talvt-turn-state="failed"],[data-talvt-turn-state="cancelled"],[data-talvt-turn-state="canceled"]')
-      || (!isGenerating() && hasCompletionAction())) return forgetFirstSubmit('TERMINAL');
   if (key) record.key = key;
   if (temporary) record.temporary = temporary;
   if (record.pending.size > 24) return forgetFirstSubmit('PENDING_LIMIT');
@@ -890,6 +879,8 @@ function sampleFirstSubmit() {
   }
   const turn = observeFirstSubmitKey(record, keyed, temporary, key);
   if (turn === null) return forgetFirstSubmit('TURN_CONTINUITY_CHANGED');
+  const terminalReason = firstSubmitTerminalReason(turn || record.turn, keyed.length === 1 ? keyed[0] : null, !!key);
+  if (terminalReason) return forgetFirstSubmit(terminalReason);
   if (record.replacement && key && !users.length) record.replacement.sawEmpty = true;
   if (turn) record.turn = turn;
   for (const unit of users) {

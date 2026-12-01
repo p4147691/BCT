@@ -213,7 +213,8 @@ class SoloSourceCapture:
                 else:
                     invalid.append(key)
         for key, allowed in (("observationState", ("EMPTY", "IN_PROGRESS", "TERMINAL", "NOT_APPLIED", "UNKNOWN")),
-                             ("firstSubmitReleaseReason", ("EXPIRED", "ROUTE_CHANGED", "TERMINAL", "PENDING_LIMIT",
+                             ("firstSubmitReleaseReason", ("EXPIRED", "ROUTE_CHANGED", "TERMINAL", "TERMINAL_TURN_STATE",
+                               "TERMINAL_REPLY_ACTION", "PENDING_LIMIT",
                                "EXTRA_USER_NODE", "TURN_CONTINUITY_CHANGED", "TEXT_UNAVAILABLE", "HASH_CONFLICT",
                                "HASH_UNAVAILABLE", "UNSEEN_USER_REMOVED", "SECOND_SUBMIT", "PAGE_HIDDEN")),
                              ("firstSubmitObservation", ("UNARMED", "ARMED", "PROVISIONAL", "AWAITING_REPLACEMENT", "KEY_OBSERVED", "BOUND", "RELEASED"))):

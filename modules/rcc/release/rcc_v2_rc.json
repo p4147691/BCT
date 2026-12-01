@@ -108,8 +108,8 @@
       },
       {
         "path": "content/conversation_dom.js",
-        "size": 43816,
-        "sha256": "a19227627c71a4b5e29d6fb2cb0d9ed0b41ae4a069b92f20e7e87a2336ac489d"
+        "size": 45447,
+        "sha256": "b7775d277f11ebbf3fb74e1d75158d3238032467944b14fc880f5d12dc256d57"
       },
       {
         "path": "content/conversation_rename.js",
@@ -123,8 +123,8 @@
       },
       {
         "path": "content/simple_relay_executor.js",
-        "size": 42845,
-        "sha256": "c2b0764a11e96e533d8709245468af992520520b95fdbf6a73baa9e0875492ea"
+        "size": 43081,
+        "sha256": "75361a6953fe2f3dfb10214393d301fb8419ba6e07fc48313be39174d04ffc59"
       },
       {
         "path": "core/conversation.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "661a00f298d618eab035f875bf1b318fb4e463a64b886940ca5b8f8e8979c462"
+    "aggregateSha256": "1fe8d5dd74929dffe11404d484ff397e76854acefefbb024c2f489d6d7d86d39"
   },
   "activeLoaderGraph": {
     "background": [

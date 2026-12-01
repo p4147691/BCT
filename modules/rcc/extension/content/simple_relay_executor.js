@@ -548,9 +548,12 @@ function editorDraftText(editor) {
     // its logical text is empty.  Join direct block textContent so one blank
     // paragraph reconstructs exactly one blank source line instead of adding
     // an extra browser-layout newline at the pre-submit fence.
-    const children = Array.from(editor.children || []);
-    const paragraphDraft = children.length > 0
-      && children.every((node) => ['P', 'DIV'].includes(String(node.tagName || '').toUpperCase()));
+    // Chromium can leave the first line as a direct text node followed by
+    // block lines. Include it in the exact-draft comparison before sending.
+    const children = Array.from(editor.childNodes || editor.children || []);
+    const paragraphDraft = editor.children?.length > 0
+      && children.every((node, index) => (index === 0 && node.nodeType === 3)
+        || ['P', 'DIV'].includes(String(node.tagName || '').toUpperCase()));
     raw = paragraphDraft
       ? children.map((node) => node.textContent || '').join('\n')
       : (editor.innerText || editor.textContent || '');

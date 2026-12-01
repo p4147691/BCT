@@ -62,6 +62,45 @@ CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthe
          "native_provisional_no_alias", "native_provisional_extra_bubble")
 GAP_CASES = ("match", "duplicate", "other_text", "later_turn", "second_submit", "route_change", "terminal", "expired")
 UUID_GAPS = ("match", "different_key", "duplicate", "other_text")
+TERMINAL_PROBES = {
+    "foreign_state": None, "foreign_action": None, "hidden_action": None,
+    "code_action": None, "earlier_action": None, "own_interrupted": "TERMINAL_TURN_STATE",
+    "own_complete": "TERMINAL_TURN_STATE", "own_action": "TERMINAL_REPLY_ACTION",
+    "semantic_action": "TERMINAL_REPLY_ACTION",
+}
+
+
+async def terminal_signal_during_gap(page, case, key):
+    """Mount exactly one signal during the replacement, then resume the same conversation."""
+    await page.evaluate("""([kind,key]) => {
+        const id = kind.startsWith('foreign') ? crypto.randomUUID() : key.split(':')[0];
+        const group = document.createElement('section');
+        if (kind !== 'semantic_action') group.dataset.turnKey = id;
+        const reply = document.createElement('div');
+        reply.dataset.contentSearchUnitKey = id + ':1:assistant';
+        group.append(reply);
+        if (kind === 'foreign_state') {
+            const stop = document.createElement('button'); stop.ariaLabel = '중지';
+            group.append(stop); group.dataset.talvtTurnState = 'complete';
+        } else if (kind === 'own_interrupted' || kind === 'own_complete') {
+            group.dataset.talvtTurnState = kind === 'own_interrupted' ? 'interrupted' : 'complete';
+        } else {
+            const copy = document.createElement('button'); copy.dataset.testid = 'copy-turn-action-button';
+            copy.hidden = kind === 'hidden_action';
+            if (kind === 'code_action') {
+                const pre = document.createElement('pre'); pre.append(copy); reply.append(pre);
+            } else reply.append(copy);
+            if (kind === 'earlier_action') {
+                const next = document.createElement('div'); next.dataset.contentSearchUnitKey = id + ':2:assistant';
+                group.append(next);
+            }
+        }
+        main.append(group);
+    }""", [case, key])
+    observed = await page.evaluate("({phase:firstSubmitObservation(), reason:firstSubmitReleaseReason})")
+    reason = TERMINAL_PROBES[case]
+    assert observed == {"phase": "RELEASED" if reason else "AWAITING_REPLACEMENT", "reason": reason or ""}, (case, observed)
+    await page.evaluate("main.replaceChildren()")
 
 
 async def install_read_adapter(page):
@@ -73,6 +112,26 @@ async def install_read_adapter(page):
           sendWithReceiver: (_,msg) => new Promise(resolve => receive(msg,{id:'fixture'},resolve))
         };""")
     await page.add_script_tag(path=EXT / "domain/tab_group_service.js")
+
+
+async def check_wake_draft(page):
+    # Use the shipped writer and reader on a real contenteditable. Include
+    # a mixed layout with trailing inline text to catch loss of either end.
+    result = await page.evaluate(r"""() => {
+        const editor = getEditor(), text = 'Wake instruction\n\nContinue the same plan.';
+        editor.replaceChildren();
+        setEditorText(editor, text);
+        const native = {nodes: [...editor.childNodes].map(n => n.nodeName), same: editorDraftText(editor) === text};
+        editor.replaceChildren(...text.split('\n').map(line => {
+            const p = document.createElement('p');
+            p.append(line || document.createElement('br')); return p;
+        }));
+        const paragraphs = editorDraftText(editor) === text;
+        editor.append(document.createTextNode('unexpected'));
+        return {native, paragraphs, conflicting_suffix_rejected: editorDraftText(editor) !== text};
+    }""")
+    assert result["native"]["same"] and result["paragraphs"] and result["conflicting_suffix_rejected"], result
+    return result
 
 
 async def check_progress_projection(page, conversation, user_key):
@@ -262,6 +321,8 @@ async def run_case(browser, name, *, verify_capture=True):
         if name == "terminal":
             await page.evaluate("actual.dataset.talvtTurnState = 'complete'")
         await page.evaluate("main.replaceChildren()")
+        if gap in TERMINAL_PROBES:
+            await terminal_signal_during_gap(page, gap, key)
         trace.append(await trace_retention(page, "user_absent_at_read"))
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "state.sqlite")
@@ -278,7 +339,7 @@ async def run_case(browser, name, *, verify_capture=True):
             async def observe(extra):
                 response = await page.evaluate("args => getLatestAssistantMessage(args)", extra)
                 calls.append(response["latestUserTextOccurrenceCount"])
-                if gap and len(calls) == 1:
+                if gap and len(calls) == 1 and not TERMINAL_PROBES.get(gap):
                     await render_replacement(page, button, gap, key, rendered)
                 return response
             def read(**request):
@@ -296,13 +357,18 @@ async def run_case(browser, name, *, verify_capture=True):
                 result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
                     instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
+            if TERMINAL_PROBES.get(gap):
+                assert calls == [0] and receipt["outcome"] == "LOOP_START_SOURCE_NOT_FOUND", (name, receipt)
+                assert receipt["rcc"]["firstSubmitReleaseReason"] == TERMINAL_PROBES[gap]
+                assert not receipt["invalid_fields"] and receipt["first_submit_proof_state"] == "ABSENT"
+                return dict(case=name, trace=trace, **receipt)
             if gap or name in ("native_provisional_unresolved", "no_bound_key"):
                 assert calls[0] == 0 and len(calls) > 1
                 assert receipt["prior_reads"][0]["rcc"]["firstSubmitObservation"] == "AWAITING_REPLACEMENT"
                 if uuid_gap:
                     assert receipt["prior_reads"][0]["rcc"]["firstSubmitRecovery"]["priorTurnKey"] == key
                 expected = "LOOP_START_SOURCE_REPLACEMENT_CHANGED" if gap else "LOOP_START_SOURCE_REPLACEMENT_TIMEOUT"
-                if gap == "match":
+                if gap == "match" or gap in TERMINAL_PROBES:
                     expected = "PREPARED"
                     assert result.get("source_user_turn_key") == key and calls[-1] == 1, (name, receipt)
                     assert receipt["submitted_hash_matches"] and receipt["rcc"]["firstSubmitObservation"] == "BOUND"
@@ -331,6 +397,7 @@ async def run_case(browser, name, *, verify_capture=True):
                 assert "firstSubmitSource" not in receipt["rcc"]
             if name == "native_click":
                 receipt["progress_checks"] = await check_progress_projection(page, conversation, key)
+                receipt["wake_draft_checks"] = await check_wake_draft(page)
             return dict(case=name, trace=trace, **receipt)
     finally:
         await context.close()
@@ -342,7 +409,7 @@ async def main(options):
             "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
         try:
             cases = (*CASES, *("native_provisional_gap_" + suffix for suffix in GAP_CASES),
-                     *("native_uuid_gap_" + suffix for suffix in UUID_GAPS))
+                     *("native_uuid_gap_" + suffix for suffix in (*UUID_GAPS, *TERMINAL_PROBES)))
             rows = [await run_case(browser, name) for name in cases]
             with options.receipts.open("x", encoding="utf-8") as stream:
                 json.dump(dict(chromium=browser.version, cases=rows), stream, indent=2)

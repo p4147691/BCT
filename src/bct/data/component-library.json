@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "0d3ee26955854db800214ce4708ae13bd7469c780505de1fdea5e0f64fea2617",
+  "source_fingerprint": "48593baae0b3cbcae10f9c27776a02f223191d4cb389da200ae22c6f19678287",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "2142f4917628d732e0119e372eebc3a4bfc68e4511bdb9eceb0f24a80031c039",
+    "docs/component-library.v1.json": "1c2e1eaf49968dc7a1565915a0a68866968628f7c4197c604a87490910b8ee29",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -17,7 +17,7 @@
     "modules/monitor/extension/monitor-bct-thumbnail-projection.js": "844b22e3ce253938e8672d86979ff6d462bdbeb14e55f59452462373ffa4b03d",
     "modules/monitor/extension/monitor-node-token-visual-contract.js": "08e8b59f51a46c31d13784b56beefa8ae3365d076e665a016425b3306282e1bc",
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
-    "modules/rcc/extension/content/conversation_dom.js": "7974f69623da3a144d1ffd3458735d9394fdc58d0b66f5084fa52b8431855baa",
+    "modules/rcc/extension/content/conversation_dom.js": "9710d113ddc579aea20eacc13eb825bc1102014910d2d349e42b68a21fa44ce6",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
@@ -53,7 +53,7 @@
     "src/bct/loop_self_continuation.py": "5e0bd46876278c27e87e0c716f38702cc608229e018abc128d47f5076d661851",
     "src/bct/loop_self_dispatch.py": "11a5cde9ac71889abff29214d520b6f393d3680fba58e68bd10333564f11180a",
     "src/bct/loop_solo_origin.py": "3a53c92661ea55c0d609d3baa8e41c7aca657f82c0994f37188b10d4397fed4f",
-    "src/bct/loop_source_capture.py": "4b4ca039ddc7a9002a3d52e5c9c3d0909086f52b8aa588416d47fae52715fb3d",
+    "src/bct/loop_source_capture.py": "fd3da1ff33038d31f7d145c5cb4e62ab512d741b640746eb720b12dd9c86b15c",
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
@@ -1499,7 +1499,7 @@
           },
           {
             "path": "modules/rcc/extension/content/conversation_dom.js",
-            "symbol": "retainedFirstSubmitSource / visibleSoloProgressSha256 (first-submit continuity and visible progress after the exact user turn)"
+            "symbol": "firstSubmitTerminalReason / retainedFirstSubmitSource / visibleSoloProgressSha256 (source-bound completion, first-submit continuity and visible progress after the exact user turn)"
           },
           {
             "path": "src/bct/persistent_loop_recovery.py",

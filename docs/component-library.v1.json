@@ -996,7 +996,7 @@
         },
         {
           "path": "modules/rcc/extension/content/conversation_dom.js",
-          "symbol": "retainedFirstSubmitSource / visibleSoloProgressSha256 (first-submit continuity and visible progress after the exact user turn)"
+          "symbol": "firstSubmitTerminalReason / retainedFirstSubmitSource / visibleSoloProgressSha256 (source-bound completion, first-submit continuity and visible progress after the exact user turn)"
         },
         {
           "path": "src/bct/persistent_loop_recovery.py",
