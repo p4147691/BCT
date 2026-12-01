@@ -19,7 +19,8 @@ from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
-from bct.loop_source_capture import SoloSourceCapture, entry_run_suffix, replacement_observation, retained_first_submit
+from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, replacement_observation,
+                                     retained_first_submit, unready_peer_user_hash)
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
 from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL, LoopTurnRunner, LoopTurns
@@ -158,10 +159,19 @@ class PersistentLoopCoordinator:
         nonmatching_observations = 0
         waiting = {}
 
-        def read_exact(key, pinned_target=None):
+        def read_exact(key, pinned_target=None, position=None):
             capture_target = False
+            exclusion_only = False
             try:
-                target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
+                try:
+                    target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
+                except LoopStateError as exc:
+                    if not solo or pinned_target is not None or str(exc) != "LOOP_NODE_NOT_EXACT_IDLE":
+                        raise
+                    exclusion_only = True
+                    target = LoopSelfDispatcher.source_observation_attachment(snapshot, key)
+                    if capture:
+                        capture.scan_event(position, "READ_UNREADY_ATTACHMENT")
                 if pinned_target is not None and target != pinned_target:
                     raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
                 capture_target = capture is not None and capture.begin_read(target)
@@ -177,14 +187,28 @@ class PersistentLoopCoordinator:
             except (LoopStateError, PreconditionError, RelayUnavailable, RelayEffectUnknown, ValueError) as exc:
                 if capture_target:
                     capture.read_failed(exc)
+                if exclusion_only:
+                    raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED") from None
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE") from None
+            if exclusion_only:
+                peer_sha = unready_peer_user_hash(observed, target)
+                if peer_sha is None:
+                    raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED")
+                if peer_sha in texts:
+                    raise LoopContractError("LOOP_START_SOURCE_READINESS_UNVERIFIED")
+                if capture:
+                    capture.scan_event(position, "EXCLUDED_DIFFERENT_USER_TURN")
+                return target, None
             if observed.get("ok") is not True or observed.get("conversationKey") != key:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
             return target, observed
 
-        def read(key, expected=None):
+        def read(key, expected=None, position=None):
             nonlocal nonmatching_observations
-            target, observed = read_exact(key, expected[0] if expected else None)
+            target, observed = read_exact(key, expected[0] if expected else None, position)
+            if observed is None:
+                nonmatching_observations += 1
+                return None
             marker = replacement_observation(observed, target) if solo else None
             if expected:
                 if not marker or any(marker[k] != expected[1][k] for k in ("submittedAt", "sha256", "observationId")):
@@ -226,7 +250,26 @@ class PersistentLoopCoordinator:
 
         def read_candidates(pinned=None):
             # The native RCC host serves one pipe request at a time.
-            return [match for key in sorted(keys) if (match := read(key, (pinned or {}).get(key)))]
+            matches = []
+            uncertain_peer = False
+            for position, key in enumerate(sorted(keys), start=1):
+                try:
+                    match = read(key, (pinned or {}).get(key), position)
+                except LoopContractError as exc:
+                    if capture:
+                        capture.scan_event(position, str(exc))
+                    if str(exc) == "LOOP_START_SOURCE_READINESS_UNVERIFIED":
+                        rejections.append({"reason": str(exc), "conversation_key": key})
+                    elif str(exc) == "LOOP_START_SOURCE_COMPETITOR_UNVERIFIED":
+                        uncertain_peer = True
+                    else:
+                        raise
+                else:
+                    if match:
+                        matches.append(match)
+            if uncertain_peer:
+                raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED")
+            return matches
 
         matches = await asyncio.to_thread(read_candidates)
         if waiting:

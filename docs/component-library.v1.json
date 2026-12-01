@@ -987,6 +987,10 @@
           "symbol": "SoloSourceCapture (operator-selected prepare_solo observation)"
         },
         {
+          "path": "src/bct/loop_self_dispatch.py",
+          "symbol": "LoopSelfDispatcher.source_observation_attachment (read-only exclusion of an unready solo peer)"
+        },
+        {
           "path": "modules/rcc/extension/content/conversation_dom.js",
           "symbol": "retainedFirstSubmitSource (same-document first submit from the general Chat composer)"
         },

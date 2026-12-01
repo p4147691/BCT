@@ -70,6 +70,24 @@ def replacement_observation(response, target):
     return {key: marker[key] for key in ("observationId", "submittedAt", "sha256", "turnKey")}
 
 
+def unready_peer_user_hash(response, target):
+    """Read a peer's rendered user hash without granting it a start route."""
+    if not isinstance(response, dict):
+        return None
+    sha = response.get("latestUserSha256")
+    key = response.get("latestUserTurnKey")
+    count = response.get("latestUserTextOccurrenceCount")
+    if (response.get("ok") is True and response.get("conversationKey") == target["conversation_key"]
+            and type(response.get("windowId")) is int and response["windowId"] == target["window_id"]
+            and type(response.get("tabId")) is int and response["tabId"] == target["tab_id"]
+            and _identifier(sha, r"[a-f0-9]{64}")
+            and _identifier(key, _TURN) and not key.endswith(":assistant")
+            and type(count) is int and count >= 1
+            and all(field not in response for field in ("firstSubmitRecovery", "firstSubmitSource"))):
+        return sha
+    return None
+
+
 class SoloSourceCapture:
     @classmethod
     def armed(cls, state_path, work_id):
@@ -99,6 +117,10 @@ class SoloSourceCapture:
             "started_at_unix_ns": time.time_ns(), "target": target, "read_state": "NOT_VISITED",
             "work_id_sha256": hashlib.sha256(work_id.encode()).hexdigest(),
         }
+
+    def scan_event(self, position, reason):
+        # Ordered scan diagnostics must not retain another conversation's text or identity.
+        self.record.setdefault("scan_events", []).append({"position": position, "reason": reason})
 
     def begin_read(self, route):
         if any(route[k] != self.target[k] for k in _ATTACHMENT):

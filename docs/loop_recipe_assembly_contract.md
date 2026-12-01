@@ -203,6 +203,16 @@ and the same no-progress policy applies.
 
 ### Local receipt for a solo source investigation
 
+Solo intake scans confirmed conversations in UUID order. If the execution
+route lacks readiness, Core can inspect the uniquely identified open attachment
+for exclusion only. Its RCC reply must name the exact tab, window and
+conversation and contain a keyed user turn, a positive occurrence count and a
+different user hash. If its hash matches, it counts as a competing source and
+cannot become the Manager. A competing first-submit proof or an inconclusive
+read keeps the source unverified. Core scans the other candidates before
+returning `LOOP_START_SOURCE_COMPETITOR_UNVERIFIED`. Watch registration and
+message delivery use the existing execution route.
+
 An operator can arm capture before sending the one test message in a new tab.
 In the directory containing the active state database, create
 `solo-prepare-capture/target.json` with the instance_id, session_id, window_id
@@ -213,8 +223,9 @@ The operator also records timed, content-free UI attributes for that tab to
 compare the last screen observation before the call with the RCC observation.
 
 Read the sibling `<receipt_id>.json` identified by the tool's source_capture
-result. Match the conversation UUID to the test URL. The read_started and
-read_finished timestamps bracket the Core read in Unix nanoseconds. RCC's
+result. Match the conversation UUID to the test URL. Ordered `scan_events`
+identify a failed candidate or an exclusion by position and reason.
+The read_started and read_finished timestamps bracket the Core read in Unix nanoseconds. RCC's
 observedAt uses Unix milliseconds. NOT_VISITED means the resolver never reached
 the selected attachment. NO_REPLY and NO_ENVELOPE have no RCC source evidence.
 A returned envelope records the actual requestId and allowlisted fields.

@@ -25,6 +25,21 @@ class LoopSelfDispatcher:
 
     @staticmethod
     def exact_route(snapshot: dict, owner: str, *, require_idle: bool = True):
+        def ready(row):
+            return ((row.get("generating") is False or
+                     (not require_idle and row.get("generating") is True))
+                    and row.get("telemetry", {}).get("readiness") in
+                    ({"IDLE"} if require_idle else {"IDLE", "BUSY"}))
+
+        return LoopSelfDispatcher._joined_attachment(snapshot, owner, ready)
+
+    @staticmethod
+    def source_observation_attachment(snapshot: dict, owner: str):
+        """Identify an open tab for a read. No readiness or permission to send is inferred."""
+        return LoopSelfDispatcher._joined_attachment(snapshot, owner, lambda row: True)
+
+    @staticmethod
+    def _joined_attachment(snapshot, owner, accepts):
         # Core recovery supplies the full status envelope; direct callers
         # supply its Monitor view. Never fall back to outer identity fields
         # when an envelope is present, even if its Monitor view is invalid.
@@ -42,11 +57,8 @@ class LoopSelfDispatcher:
                     if n.get("status") == "CONFIRMED"
                     and n.get("conversation_uuid") == owner
                     and n.get("source") == "RCC_FRESH"
-                    and (n.get("generating") is False or
-                         (not require_idle and n.get("generating") is True))
                     and not n.get("connection", {}).get("disconnected", True)
-                    and n.get("telemetry", {}).get("readiness") in
-                        ({"IDLE"} if require_idle else {"IDLE", "BUSY"})]
+                    and accepts(n)]
         if len(matching) != 1:
             raise LoopStateError("LOOP_NODE_NOT_EXACT_IDLE")
         candidates=[]
@@ -56,11 +68,8 @@ class LoopSelfDispatcher:
             for tab in instance.get("tabs", []):
                 if (tab.get("conversation_key") == owner
                         and tab.get("presence") == "OPEN"
-                        and (tab.get("generating") is False or
-                             (not require_idle and tab.get("generating") is True))
                         and not tab.get("connection",{}).get("disconnected",True)
-                        and tab.get("telemetry",{}).get("readiness") in
-                            ({"IDLE"} if require_idle else {"IDLE", "BUSY"})):
+                        and accepts(tab)):
                     candidates.append((instance,tab))
         if len(candidates) != 1:
             raise LoopStateError("LOOP_RCC_TARGET_NOT_UNIQUE")
@@ -71,7 +80,7 @@ class LoopSelfDispatcher:
         for item in (instance.get("instance_id"),instance.get("session_id")):
             if not isinstance(item,str) or re.fullmatch(r"[a-f0-9]{32}",item) is None:
                 raise LoopStateError("LOOP_RCC_ID_INVALID")
-        if not all(isinstance(tab.get(name),int) and tab[name] > 0
+        if not all(type(tab.get(name)) is int and tab[name] > 0
                    for name in ("tab_id","window_id")):
             raise LoopStateError("LOOP_RCC_TAB_INVALID")
         return {"instance_id":instance["instance_id"],
