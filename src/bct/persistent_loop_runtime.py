@@ -19,6 +19,7 @@ from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
+from bct.loop_source_capture import SoloSourceCapture
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
 from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, LoopTurnRunner, LoopTurns
@@ -112,7 +113,7 @@ class PersistentLoopCoordinator:
         return {"manager": manager, "supervisor": supervisor,
                 "effects": "NONE_READ_ONLY"}
 
-    async def resolve_start_manager(self, instruction: str) -> tuple[dict, str, str]:
+    async def resolve_start_manager(self, instruction: str, *, capture=None) -> tuple[dict, str, str]:
         """Bind one live RCC user turn by exact text, independent of tab focus."""
         from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
         from bct.status_views import status_view
@@ -151,13 +152,19 @@ class PersistentLoopCoordinator:
 
         def read(key):
             nonlocal nonmatching_observations
+            capture_target = False
             try:
                 target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
+                capture_target = capture is not None and capture.begin_read(target)
                 observed = service.latest(
                     instance_id=target["instance_id"], conversation_key=key,
                     expected_attachment=(target["session_id"], target["tab_id"], target["window_id"]),
                 )
-            except (LoopStateError, PreconditionError, RelayUnavailable, RelayEffectUnknown, ValueError):
+                if capture_target:
+                    capture.received(observed, texts)
+            except (LoopStateError, PreconditionError, RelayUnavailable, RelayEffectUnknown, ValueError) as exc:
+                if capture_target:
+                    capture.read_failed(exc)
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE") from None
             if observed.get("ok") is not True or observed.get("conversationKey") != key:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
@@ -202,21 +209,34 @@ class PersistentLoopCoordinator:
                                   if reason == "LOOP_START_SOURCE_NOT_FOUND" else None)
         return matches[0]
 
-    async def prepare_start(self, *, work_id, instruction, solo=False):
+    async def prepare_start(self, *, work_id, instruction, solo=False, capture_source=False):
         work = self.commands._owned_work(work_id)
         if not instruction.strip() or len(instruction.strip()) > 12000:
             raise LoopContractError("LOOP_PREPARE_INSTRUCTION_REQUIRED")
-        manager, source, turn_key = await self.resolve_start_manager(instruction.strip())
+        capture = SoloSourceCapture.armed(self.runtime.bct.store.path, work_id) if capture_source else None
+        try:
+            manager, source, turn_key = await self.resolve_start_manager(instruction.strip(), capture=capture)
+        except LoopContractError as exc:
+            if capture:
+                exc.source_capture = capture.finish(str(exc))
+            raise
+        except Exception:
+            if capture:
+                capture.finish("UNEXPECTED_ERROR")
+            raise
         source_sha = _rcc_submitted_text_sha256(source)
         payload = [1, work.work_id, work.owner_principal_id, work.assignment_epoch,
                    manager, turn_key, source_sha]
         if solo:
             payload.append("solo")
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32]
-        return {"status": "PREPARED", "effects": "NONE_READ_ONLY", "work_id": work_id,
+        result = {"status": "PREPARED", "effects": "NONE_READ_ONLY", "work_id": work_id,
                 "entry_context_id": "loop-entry-" + digest, "manager": manager, "solo": solo,
                 "instruction_text": source, "source_user_turn_key": turn_key,
                 "source_user_sha256": source_sha}
+        if capture:
+            result["source_capture"] = capture.finish("PREPARED")
+        return result
 
     async def start_from_chat(self, *, work_id, instruction, direction, overall_plan, conditions,
                               entry_context_id="", solo=False, initial_plan=None):
@@ -927,6 +947,7 @@ async def persistent_loop_command(
     commands = coordinator.commands
     turns = LoopTurns(runtime.bct.store)
     initial_plan = None
+    capture_source = action == "prepare_solo"
     try:
         if action == "prepare_solo":
             action, solo = "prepare", True
@@ -967,7 +988,8 @@ async def persistent_loop_command(
                 ],
             }
         if action == "prepare":
-            return await coordinator.prepare_start(work_id=work_id, instruction=instruction_text, solo=solo)
+            return await coordinator.prepare_start(work_id=work_id, instruction=instruction_text,
+                                                   solo=solo, capture_source=capture_source)
         if action == "discover_supervisor":
             return await asyncio.to_thread(coordinator.discover_supervisor, manager_conversation_key)
         if action == "prepare_supervisor":
@@ -1084,6 +1106,8 @@ async def persistent_loop_command(
     except (LoopContractError, KeyError, ValueError) as exc:
         reason = str(exc)
         result = {"status": "INVALID_REQUEST", "reason": reason, "effects": "NONE"}
+        if getattr(exc, "source_capture", None):
+            result["source_capture"] = exc.source_capture
         if isinstance(exc, LoopSourceError):
             result["source_observation"] = {"phase": action, **exc.diagnostics}
         if isinstance(exc, LoopInputError):

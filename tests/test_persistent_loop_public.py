@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bct.conversation_network import set_membership, upsert_conversation, upsert_project
 from bct.core.models import Work
 from bct.core.store import Store
+from bct.integrations.rcc import RelayUnavailable
 from bct.mcp_server import build_mcp
 from bct.persistent_loop_runtime import PersistentLoopCoordinator
 from bct.loop_turns import LoopTurnRunner, LoopTurns
@@ -35,6 +38,122 @@ class NoEffects:
 
 
 class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prepare_solo_receipt_uses_only_exact_return_for_armed_tab(self):
+        prompt = "private user body for the receipt test"
+        reply = "private assistant body for the receipt test"
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "state.sqlite")
+            work_id = "source-capture-work"
+            store.create_work(Work(work_id, "test", (directory,), frozenset({"browser"}), "bct-mcp-local"))
+            monitor = loop_snapshot(owner=MANAGER)
+            browser = Mock()
+            client = browser.client
+            operations = NoEffects()
+            operations._features = {"browser": browser}
+            server = build_mcp(SimpleNamespace(store=store, operations=operations),
+                               status_provider=lambda: {"monitor": monitor}, compact_catalogue=True)
+            args = {"work_id": work_id, "action": "prepare_solo", "instruction_text": prompt}
+            dest = Path(directory) / "solo-prepare-capture"
+            dest.mkdir()
+            selector = dest / "target.json"
+            target = {"instance_id": "a"*32, "session_id": "b"*32, "tab_id": 2, "window_id": 3,
+                      "expires_at_unix": int(time.time()) + 300}
+            selector.write_text(json.dumps(target))
+            browser._read_target_state.return_value = ("b"*32, [
+                {"conversationKey": MANAGER, "tabId": 2, "windowId": 3},
+            ])
+            observed = {"latestUserTurnKey": "turn-1", "latestUserTextOccurrenceCount": 1,
+                        "latestUserSha256": _rcc_submitted_text_sha256(prompt)}
+
+            def host_reply(**request):
+                self.assertEqual(request["command"], "read-latest-assistant")
+                return {"ok": True, "requestId": request["request_id"], "conversationKey": MANAGER,
+                        "tabId": 2, "windowId": 3, "responseText": reply, "observedAt": 123456789,
+                        **observed}
+
+            client.request.side_effect = host_reply
+            seen = set()
+
+            async def read_receipt(reason, *, state="RETURNED"):
+                result = (await server.call_tool("bct_loop_recipe", args)).structured_content
+                self.assertEqual(result.get("reason", result["status"]), reason)
+                cap = result["source_capture"]
+                self.assertEqual(cap["state"], "RECORDED")
+                self.assertNotIn(cap["receipt_id"], seen)
+                seen.add(cap["receipt_id"])
+                raw = (dest / (cap["receipt_id"] + ".json")).read_text()
+                for private in (prompt, reply):
+                    self.assertNotIn(private, raw)
+                record = json.loads(raw)
+                self.assertEqual(record["read_state"], state)
+                self.assertEqual(record["outcome"], reason)
+                if state == "RETURNED":
+                    self.assertEqual(record["conversation_key"], MANAGER)
+                    self.assertEqual(record["rcc"]["requestId"], client.request.call_args.kwargs["request_id"])
+                    self.assertEqual(record["rcc"]["observedAt"], 123456789)
+                    self.assertLessEqual(record["started_at_unix_ns"], record["read_started_at_unix_ns"])
+                    self.assertLessEqual(record["read_started_at_unix_ns"], record["read_finished_at_unix_ns"])
+                    self.assertLessEqual(record["read_finished_at_unix_ns"], record["finished_at_unix_ns"])
+                return record
+
+            self.assertTrue((await read_receipt("PREPARED"))["submitted_hash_matches"])
+            observed["latestUserTextOccurrenceCount"] = 2
+            self.assertEqual((await read_receipt("LOOP_START_SOURCE_NOT_UNIQUE"))["rcc"]["latestUserTextOccurrenceCount"], 2)
+            observed.update(latestUserSha256="a"*64, latestUserTextOccurrenceCount=1)
+            self.assertFalse((await read_receipt("LOOP_START_SOURCE_NOT_FOUND"))["submitted_hash_matches"])
+            observed.update(latestUserSha256="", latestUserTurnKey="", latestUserTextOccurrenceCount=0)
+            zero = await read_receipt("LOOP_START_SOURCE_NOT_FOUND")
+            self.assertEqual(zero["rcc"]["latestUserTextOccurrenceCount"], 0)
+            self.assertEqual(zero["rcc"]["latestUserTurnKey"], "")
+            self.assertNotIn("submitted_hash_matches", zero)
+            observed.clear()
+            missing = await read_receipt("LOOP_START_SOURCE_NOT_FOUND")
+            self.assertNotIn("latestUserTextOccurrenceCount", missing["rcc"])
+            self.assertNotIn("latestUserTurnKey", missing["rcc"])
+            observed.update(latestUserTurnKey=prompt, latestUserTextOccurrenceCount=True, latestUserSha256=None)
+            invalid = await read_receipt("LOOP_START_SOURCE_NOT_FOUND")
+            self.assertCountEqual(invalid["invalid_fields"], ["latestUserTurnKey", "latestUserTextOccurrenceCount"])
+            self.assertIsNone(invalid["rcc"]["latestUserSha256"])
+            selector.write_text(json.dumps({**target, "session_id": "c"*32}))
+            skipped = await read_receipt("LOOP_START_SOURCE_NOT_FOUND", state="NOT_VISITED")
+            self.assertNotIn("rcc", skipped)
+            self.assertNotIn("conversation_key", skipped)
+            selector.write_text(json.dumps(target))
+            browser._read_target_state.return_value = ("c"*32, [
+                {"conversationKey": MANAGER, "tabId": 2, "windowId": 3},
+            ])
+            empty = await read_receipt("LOOP_START_SOURCE_UNAVAILABLE", state="NO_ENVELOPE")
+            self.assertNotIn("rcc", empty)
+
+            browser._read_target_state.return_value = ("b"*32, [
+                {"conversationKey": MANAGER, "tabId": 2, "windowId": 3},
+            ])
+            client.request.side_effect = RelayUnavailable("RCC_TRANSPORT_NOT_STARTED")
+            unavailable = await read_receipt("LOOP_START_SOURCE_UNAVAILABLE", state="NO_REPLY")
+            self.assertNotIn("rcc", unavailable)
+            self.assertEqual(unavailable["read_error"], "RCC_TRANSPORT_NOT_STARTED")
+            client.request.side_effect = host_reply
+
+            # An expired selector, an absent selector and start-time revalidation
+            # must not persist observations from ordinary operations.
+            observed.update(latestUserTurnKey="turn-1", latestUserTextOccurrenceCount=1,
+                            latestUserSha256=_rcc_submitted_text_sha256(prompt))
+            selector.write_text(json.dumps({**target, "expires_at_unix": int(time.time())-1}))
+            for remove_selector in (False, True):
+                if remove_selector:
+                    selector.unlink()
+                result = (await server.call_tool("bct_loop_recipe", args)).structured_content
+                self.assertEqual(result["status"], "PREPARED")
+                self.assertNotIn("source_capture", result)
+            selector.write_text(json.dumps(target))
+            recheck = (await server.call_tool("bct_loop_recipe", {
+                **args, "action": "start", "solo": True, "entry_context_id": "loop-entry-" + "0"*32,
+                "direction_text": "check", "overall_plan": "verify", "completion_conditions": {"r": "done"},
+            })).structured_content
+            self.assertEqual(recheck["reason"], "LOOP_PREPARED_SOURCE_CHANGED")
+            self.assertNotIn("source_capture", recheck)
+            self.assertEqual(len(list(dest.glob("*.json"))), len(seen) + 1)
+
     async def test_start_from_chat_uses_unique_rcc_turn_and_reuses_armed_run(self):
         await self._exercise_chat_start(solo=False)
 

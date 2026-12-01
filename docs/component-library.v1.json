@@ -983,6 +983,10 @@
           "symbol": "PersistentLoopCoordinator / persistent_loop_command"
         },
         {
+          "path": "src/bct/loop_source_capture.py",
+          "symbol": "SoloSourceCapture (operator-selected prepare_solo observation)"
+        },
+        {
           "path": "src/bct/persistent_loop_recovery.py",
           "symbol": "PersistentLoopRecovery"
         },

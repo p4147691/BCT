@@ -155,3 +155,26 @@ still block resume, next-turn creation and send admission. The dispatch
 journal checks the same condition before recording dispatch intent. Research and documentation can use the planning and
 observation flow. Automatic completion requires a bound verification test,
 and the same no-progress policy applies.
+
+### Local receipt for a solo source investigation
+
+An operator can arm capture before sending the one test message in a new tab.
+In the directory containing the active state database, create
+`solo-prepare-capture/target.json` with the instance_id, session_id, window_id
+and tab_id from fresh RCC state, plus the integer expires_at_unix (UTC seconds,
+within the next hour). Omit the selector during ordinary use. Capture applies
+only to the public `prepare_solo` action, independently of its source decision.
+The operator also records timed, content-free UI attributes for that tab to
+compare the last screen observation before the call with the RCC observation.
+
+Read the sibling `<receipt_id>.json` identified by the tool's source_capture
+result. Match the conversation UUID to the test URL. The read_started and
+read_finished timestamps bracket the Core read in Unix nanoseconds. RCC's
+observedAt uses Unix milliseconds. NOT_VISITED means the resolver never reached
+the selected attachment. NO_REPLY and NO_ENVELOPE have no RCC source evidence.
+A returned envelope records the actual requestId and allowlisted fields.
+Field absence, null, empty strings, zero and positive counts are preserved.
+Unrecognized identifiers or types appear in invalid_fields. submitted_hash_matches
+is present when there is a valid observed hash. Start-time revalidation and
+independent RCC probes do not write these receipts. WRITE_FAILED reports a
+local evidence failure while preserving the source decision.

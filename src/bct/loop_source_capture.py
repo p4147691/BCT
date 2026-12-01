@@ -1,0 +1,124 @@
+"""Operator-armed, local evidence from one exact tab during public solo prepare."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import time
+import uuid
+
+from bct.trace_timing import TRACE_ID
+
+
+_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_TURN = rf"(?:{_UUID}(?::[0-9]{{1,8}}:(?:user|assistant))?|(?:conversation-turn|fallback-turn|turn)-[0-9]{{1,8}})"
+_ATTACHMENT = ("instance_id", "session_id", "window_id", "tab_id")
+
+
+def _identifier(value, pattern):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+class SoloSourceCapture:
+    @classmethod
+    def armed(cls, state_path, work_id):
+        directory = Path(state_path).parent / "solo-prepare-capture"
+        try:
+            with (directory / "target.json").open("rb") as selector:
+                data = selector.read(1025)
+            if len(data) > 1024:
+                return None
+            target = json.loads(data)
+            if (not isinstance(target, dict)
+                    or not all(_identifier(target.get(k), r"[0-9a-f]{32}") for k in _ATTACHMENT[:2])
+                    or not all(type(target.get(k)) is int and target[k] > 0 for k in _ATTACHMENT[2:])
+                    or type(target.get("expires_at_unix")) is not int
+                    or not 0 < target["expires_at_unix"] - time.time() <= 3600):
+                return None
+        except (OSError, ValueError):
+            return None
+        return cls(directory, {k: target[k] for k in _ATTACHMENT}, work_id)
+
+    def __init__(self, directory, target, work_id):
+        self.directory = directory
+        self.target = target
+        self.receipt_id = uuid.uuid4().hex
+        self.record = {
+            "action": "prepare_solo", "receipt_id": self.receipt_id, "mcp_trace_id": TRACE_ID.get(),
+            "started_at_unix_ns": time.time_ns(), "target": target, "read_state": "NOT_VISITED",
+            "work_id_sha256": hashlib.sha256(work_id.encode()).hexdigest(),
+        }
+
+    def begin_read(self, route):
+        if any(route[k] != self.target[k] for k in _ATTACHMENT):
+            return False
+        self.record.update(conversation_key=route["conversation_key"], read_state="NO_REPLY",
+                           read_started_at_unix_ns=time.time_ns())
+        return True
+
+    def read_failed(self, exc):
+        self.record.update(read_finished_at_unix_ns=time.time_ns(), read_error_type=type(exc).__name__)
+        if str(exc) in {
+            "RCC_TRANSPORT_NOT_STARTED", "RCC_TRANSPORT_UNKNOWN_AFTER_DISPATCH",
+            "RCC_INSTANCE_UNAVAILABLE", "RCC_PIPE_SERVER_IDENTITY_UNAVAILABLE",
+            "RCC_PIPE_SERVER_REJECTED", "RCC_PIPE_UNAVAILABLE", "RCC_PIPE_CLOSED_AFTER_DISPATCH",
+            "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH", "RCC_INSTANCE_RESPONSE_MISMATCH",
+            "RCC_STATE_INSTANCE_MISMATCH", "DELAYED_TARGET_NOT_EXACT",
+        }:
+            self.record["read_error"] = str(exc)
+
+    def received(self, response, submitted_hashes):
+        # Only host:result envelopes have passed the transport's request ID check.
+        self.record["read_finished_at_unix_ns"] = time.time_ns()
+        if not response:
+            self.record["read_state"] = "NO_ENVELOPE"
+            return
+        self.record["read_state"] = "RETURNED"
+        values = {}
+        invalid = []
+        for key, pattern in (
+            ("requestId", r"delayed-read-[0-9a-f]{24}"), ("conversationKey", _UUID),
+            ("latestUserTurnKey", _TURN), ("completedLatestUserTurnKey", _TURN),
+            ("responseTurnKey", _TURN), ("latestUserSha256", r"[0-9a-f]{64}"),
+        ):
+            if key not in response:
+                continue
+            value = response[key]
+            if value is None or value == "" or _identifier(value, pattern):
+                values[key] = value
+            else:
+                invalid.append(key)
+        for key, kind in (("ok", bool), ("tabId", int), ("windowId", int), ("observedAt", int),
+                          ("latestUserTextOccurrenceCount", int)):
+            if key in response:
+                if response[key] is None or type(response[key]) is kind:
+                    values[key] = response[key]
+                else:
+                    invalid.append(key)
+        if "error" in response:
+            error = response["error"]
+            if error is None or error in (
+                "READ_LATEST_ASSISTANT_IDENTITY_INVALID", "READ_LATEST_ASSISTANT_IDENTITY_MISMATCH",
+                "READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH", "READ_LATEST_ASSISTANT_TOO_LARGE",
+                "READ_LATEST_ASSISTANT_UNAVAILABLE", "READ_LATEST_ASSISTANT_FAILED",
+            ):
+                values["error"] = error
+            else:
+                invalid.append("error")
+        self.record.update(rcc=values, invalid_fields=invalid, submitted_sha256=sorted(submitted_hashes))
+        observed = values.get("latestUserSha256")
+        if observed:
+            self.record["submitted_hash_matches"] = observed in submitted_hashes
+
+    def finish(self, outcome):
+        self.record.update(outcome=outcome, finished_at_unix_ns=time.time_ns())
+        path = self.directory / f"{self.receipt_id}.json"
+        temporary = path.with_suffix(".tmp")
+        try:
+            with temporary.open("x", encoding="utf-8") as output:
+                json.dump(self.record, output, indent=2, allow_nan=False)
+            temporary.replace(path)
+        except OSError:
+            return {"state": "WRITE_FAILED"}
+        return {"state": "RECORDED", "receipt_id": self.receipt_id}
