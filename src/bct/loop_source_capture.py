@@ -1,4 +1,4 @@
-"""Operator-armed local evidence from a solo prepare and its source confirmation."""
+"""Body-free local evidence for solo source discovery and first-plan input."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +19,27 @@ _ATTACHMENT = ("instance_id", "session_id", "window_id", "tab_id")
 
 def _identifier(value, pattern):
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _write_receipt(directory, record):
+    receipt_id = record["receipt_id"]
+    path = directory / f"{receipt_id}.json"
+    temporary = path.with_suffix(".tmp")
+    try:
+        directory.mkdir(exist_ok=True)
+        with temporary.open("x", encoding="utf-8") as output:
+            json.dump(record, output, indent=2, allow_nan=False)
+        temporary.replace(path)
+    except OSError:
+        return {"state": "WRITE_FAILED"}
+    return {"state": "RECORDED", "receipt_id": receipt_id}
+
+
+def record_solo_start_missing(state_path, missing_fields):
+    record = {"action": "start_solo", "receipt_id": uuid.uuid4().hex, "mcp_trace_id": TRACE_ID.get(),
+              "observed_at_unix_ns": time.time_ns(), "missing_fields": missing_fields}
+    receipt = _write_receipt(Path(state_path).parent / "solo-start-input", record)
+    return {**receipt, "missing_fields": missing_fields}
 
 
 def entry_run_suffix(work_id, conversation_key, turn_key, source_sha):
@@ -279,12 +300,4 @@ class SoloSourceCapture:
 
     def finish(self, outcome):
         self.record.update(outcome=outcome, finished_at_unix_ns=time.time_ns())
-        path = self.directory / f"{self.receipt_id}.json"
-        temporary = path.with_suffix(".tmp")
-        try:
-            with temporary.open("x", encoding="utf-8") as output:
-                json.dump(self.record, output, indent=2, allow_nan=False)
-            temporary.replace(path)
-        except OSError:
-            return {"state": "WRITE_FAILED"}
-        return {"state": "RECORDED", "receipt_id": self.receipt_id}
+        return _write_receipt(self.directory, self.record)

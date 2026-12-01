@@ -9,6 +9,7 @@ import threading
 import time
 
 from bct.loop_recipe_contracts import LoopContractError
+from bct.loop_solo_start import SOLO_START_GUIDANCE
 
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -87,9 +88,8 @@ class SoloOrigins:
         return {"status": "SOURCE_CONFIRMATION_REQUIRED", "effects": "NONE_READ_ONLY",
                 "entry_context_id": handle, "display_line": origin.line,
                 "next_action": "Display display_line verbatim as a separate visible assistant progress line in "
-                               "this same response. Then call start_solo with this entry_context_id, the original "
-                               "instruction_text and the first plan. Do not send any browser message, ask the user "
-                               "to echo the line, or call prepare_solo again."}
+                               "this same response. Do not send a browser message, ask the user to echo the line, "
+                               "or call prepare_solo again. " + SOLO_START_GUIDANCE}
 
     def get(self, work, handle):
         with self._lock:

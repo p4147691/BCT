@@ -984,7 +984,11 @@
         },
         {
           "path": "src/bct/loop_source_capture.py",
-          "symbol": "SoloSourceCapture (same-call roster freshness, probe errors and selected-tab source observations)"
+          "symbol": "SoloSourceCapture / record_solo_start_missing (same-call source observations and body-free input receipts)"
+        },
+        {
+          "path": "src/bct/loop_solo_start.py",
+          "symbol": "SOLO_START_GUIDANCE / missing_solo_start_fields (prepare-to-start first-plan contract)"
         },
         {
           "path": "src/bct/monitor_runtime.py",

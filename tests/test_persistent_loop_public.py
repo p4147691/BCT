@@ -306,6 +306,11 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(hashes["nonmatching_observation_count"], 1)
                 self.assertEqual(prepared.get("status"), "PREPARED", prepared)
                 self.assertEqual(prepared["effects"], "NONE_READ_ONLY")
+                if solo:
+                    self.assertIn("action=start_solo", prepared["next_action"])
+                    for field in ("work_id", "entry_context_id", "instruction_text", "direction_text",
+                                  "overall_plan", "plan.completion_conditions", "plan.initial_plan"):
+                        self.assertIn(field, prepared["next_action"])
                 self.assertEqual(prepared["manager"]["conversation_key"], MANAGER)
                 topology.assert_not_awaited()
                 start = {**arguments, "entry_context_id": prepared["entry_context_id"],

@@ -750,6 +750,8 @@ def build_mcp(
             "If prepare returns SOURCE_CONFIRMATION_REQUIRED, show its display_line verbatim on a separate "
             "visible assistant progress line in this same response before calling start_solo. "
             "Use the returned entry_context_id. Never send a browser message or repeat the user's request. "
+            "Follow prepare_solo.next_action. Solo start requires top-level work_id, entry_context_id, "
+            "instruction_text, direction_text and overall_plan. "
             "For solo start, supply plan.completion_conditions as an object keyed by requirement ID, each "
             "with description, exact unittest test_target and full Git source_head. Omit top-level "
             "completion_conditions when using plan.completion_conditions. Include plan.initial_plan. "
@@ -780,7 +782,7 @@ def build_mcp(
         structured_output=True,
     )
     async def bct_loop_recipe(
-        action: str = "outline", work_id: str = "", loop_id: str = "",
+        action: str = "outline", work_id: str | None = "", loop_id: str = "",
         block_id: str = "", link: str = "", continuation_id: str = "",
         watch_operation_id: str = "", task_id: str = "", instance_id: str = "",
         conversation_key: str = "", return_conversation_key: str = "",
@@ -789,8 +791,8 @@ def build_mcp(
         window_id: int = 0, required_capabilities: list[str] | None = None,
         artifact_refs: list[str] | None = None, receipt_observation: str = "",
         node_observation: str = "", unchanged_rechecks: int = 0,
-        instruction_text: str = "", direction_text: str = "",
-        entry_context_id: str = "", solo: bool = False,
+        instruction_text: str | None = "", direction_text: str | None = "",
+        entry_context_id: str | None = "", solo: bool = False,
         manager_conversation_key: str = "", supervisor_conversation_key: str = "",
         network_project_id: str = "", project_operation_id: str = "",
         manager_operation_id: str = "", supervisor_operation_id: str = "",
@@ -806,7 +808,7 @@ def build_mcp(
         recovery_conversation_key: str = "", recovery_task_id: str = "",
         recovery_reason: str = "", successor_conversation_key: str = "",
         inheritance_task_id: str = "",
-        overall_plan: str = "", completion_conditions: dict[str, str | dict[str, str]] | None = None,
+        overall_plan: str | None = "", completion_conditions: dict[str, str | dict[str, str]] | None = None,
         turn: int = 0, plan_id: str = "", expected_revision: int = 0,
         plan: Annotated[dict[str, Any] | None, Field(description=(
             "Start_solo: object with completion_conditions and initial_plan. "

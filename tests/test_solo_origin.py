@@ -30,6 +30,12 @@ class SoloOriginTests(unittest.TestCase):
 
     def test_work_epoch_and_process_lifetime(self):
         self.assertEqual(self.pending["status"], "SOURCE_CONFIRMATION_REQUIRED")
+        guide = self.pending["next_action"]
+        self.assertLess(guide.index("Display display_line verbatim"), guide.index("action=start_solo"))
+        for name in ("work_id", "entry_context_id", "instruction_text", "direction_text", "overall_plan",
+                     "plan.initial_plan", "plan.completion_conditions", "description", "test_target", "source_head",
+                     "active_stage_id", "depends_on", "requirements"):
+            self.assertIn(name, guide)
         self.assertNotIn("manager", self.pending)
         for work in (replace(self.work, work_id="other"), replace(self.work, owner_principal_id="other"),
                      replace(self.work, assignment_epoch=self.work.assignment_epoch+1)):
@@ -68,7 +74,8 @@ class SoloOriginTests(unittest.TestCase):
         other = self.origins.issue(self.work, self.target, self.turn, "d"*64)
         self.assertNotEqual(other["entry_context_id"], self.handle)
         self.assertNotEqual(other["display_line"], self.origin.line)
-        self.assertFalse(self.origins.get(self.work, other["entry_context_id"]).witnessed(self.target, self.reply))
+        other_origin = self.origins.get(self.work, other["entry_context_id"])
+        self.assertFalse(other_origin.witnessed(self.target, {**self.reply, "observedAt": other_origin.issued_ms}))
         with self.assertRaisesRegex(LoopContractError, "SOURCE_COMPETITOR_UNVERIFIED"):
             self.origins.issue(self.work, self.target, "fallback-turn-0", "d"*64)
 

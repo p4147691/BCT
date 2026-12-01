@@ -20,7 +20,8 @@ from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
 from bct.loop_solo_origin import SoloOrigins, peer_access_denied
-from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, replacement_observation,
+from bct.loop_solo_start import SOLO_START_GUIDANCE, missing_solo_start_fields
+from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, record_solo_start_missing, replacement_observation,
                                      retained_first_submit, unready_peer_user_hash)
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
@@ -446,6 +447,8 @@ class PersistentLoopCoordinator:
                 "entry_context_id": "loop-entry-" + digest, "manager": manager, "solo": solo,
                 "instruction_text": source, "source_user_turn_key": turn_key,
                 "source_user_sha256": source_sha}
+        if solo:
+            result["next_action"] = SOLO_START_GUIDANCE
         if capture:
             if origin:
                 capture.record["origin_line_verified"] = True
@@ -1181,15 +1184,21 @@ async def persistent_loop_command(
     loop_recipe_runtime: Any = None,
 ) -> dict[str, Any]:
     """Public action dispatcher kept separate from MCP registration."""
+    work_id, entry_context_id = work_id or "", entry_context_id or ""
+    instruction_text, direction_text, overall_plan = instruction_text or "", direction_text or "", overall_plan or ""
     coordinator = PersistentLoopCoordinator(runtime)
     commands = coordinator.commands
     turns = LoopTurns(runtime.bct.store)
     initial_plan = None
+    input_receipt = None
     capture_source = action == "prepare_solo"
     try:
         if action == "prepare_solo":
             action, solo = "prepare", True
         if action == "start_solo":
+            missing = missing_solo_start_fields(locals())
+            if missing:
+                input_receipt = await asyncio.to_thread(record_solo_start_missing, runtime.bct.store.path, missing)
             completion_conditions = _solo_conditions(plan, completion_conditions)
             initial_plan = plan.get("initial_plan") if isinstance(plan, dict) else None
             action, solo = "start", True
@@ -1204,11 +1213,7 @@ async def persistent_loop_command(
                     "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work. "
                                "For SOURCE_CONFIRMATION_REQUIRED show its display_line verbatim as assistant "
                                "progress in this same response, then pass its entry_context_id to start_solo.",
-                    "start": "Use action=start_solo with its entry_context_id and plan.completion_conditions. Include plan.initial_plan with plan_id, active_stage_id and stages. "
-                             "Give each original requirement an ID, description, exact test_target and source_head. "
-                             "Each stage needs id, depends_on, goal, work, deliverable, acceptance and requirements. "
-                             "Omit manager, supervisor and topology IDs. Before work, confirm WATCHING and a saved plan for this turn. "
-                             "If the plan was omitted, save_plan with top-level plan_id, expected_revision=0, turn and conversation_key.",
+                    "start": SOLO_START_GUIDANCE,
                     "planner": REQUEST_REVIEW_PROTOCOL,
                     "continue": {"action": "decide_continue", "turn_decision": {
                         "request_review": [{"source": "Exact original excerpt", "state": "pending",
@@ -1254,11 +1259,14 @@ async def persistent_loop_command(
                 raise LoopContractError("LOOP_PREPARED_IDENTITY_OVERRIDE")
             if work_id and not any((manager_conversation_key, supervisor_conversation_key,
                                     network_project_id, loop_id, task_id)):
-                return await coordinator.start_from_chat(
+                started = await coordinator.start_from_chat(
                     work_id=work_id, instruction=instruction_text, direction=direction_text,
                     overall_plan=overall_plan, conditions=completion_conditions,
                     entry_context_id=entry_context_id, solo=solo, initial_plan=initial_plan,
                 )
+                if input_receipt:
+                    started["input_receipt"] = input_receipt
+                return started
             if solo:
                 raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
             if not loop_id or not work_id:
@@ -1350,6 +1358,8 @@ async def persistent_loop_command(
     except (LoopContractError, KeyError, ValueError) as exc:
         reason = str(exc)
         result = {"status": "INVALID_REQUEST", "reason": reason, "effects": "NONE"}
+        if input_receipt:
+            result["input_receipt"] = input_receipt
         if getattr(exc, "source_capture", None):
             result["source_capture"] = exc.source_capture
         if isinstance(exc, LoopSourceError):
