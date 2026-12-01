@@ -25,6 +25,12 @@ HTML = """<!doctype html><meta charset="utf-8"><button aria-label="Temporary cha
 <main></main><form onsubmit="return false">
 <div role="textbox" contenteditable="true"><span contenteditable="false">BCT Control</span> Check the alternate input.</div>
 <button type="button" data-testid="send-button">Send</button></form>"""
+NATIVE_APP = "app://asdk_app_6ac3a06ea58c819195b90feb131b6da5"
+NATIVE_HTML = f"""<!doctype html><meta charset="utf-8"><button aria-label="임시 채팅"></button>
+<main></main><form onsubmit="return false"><div role="textbox" contenteditable="true" data-virtualkeyboard="true">
+<span contenteditable="false" app-mention-name="bct-control" app-mention-display-name="BCT Control"
+app-mention-path="{NATIVE_APP}" data-prompt-link-href="{NATIVE_APP}"><span contenteditable="false"><svg></svg></span>BCT Control</span> {PROMPT}</div>
+<button type="submit" aria-label="보내기"></button></form>"""
 FIXTURE = """
 window.chrome = {runtime: {id: 'fixture', onMessage: {addListener: f => window.receive = f}}};
 window.read = key => new Promise(resolve => receive({type:'relay:readLatestAssistant',conversationKey:key},
@@ -46,7 +52,9 @@ function keyed(key, text) {
 """
 CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthetic_event",
          "wrong_text", "duplicate_keyed", "another_turn", "second_send", "route_change",
-         "expired", "terminal", "no_bound_key", "ephemeral_duplicate", "wrong_instruction", "unknown_surface")
+         "expired", "terminal", "no_bound_key", "ephemeral_duplicate", "wrong_instruction", "unknown_surface",
+         "native_click", "native_enter", "native_wrong_app", "native_wrong_link", "native_second_chip",
+         "native_wrong_button", "native_other_form", "native_duplicate_send")
 
 
 async def run_case(browser, name):
@@ -55,7 +63,7 @@ async def run_case(browser, name):
     context = await browser.new_context(service_workers="block")
     async def route(request):
         if request.request.url == ORIGIN and request.request.resource_type == "document":
-            await request.fulfill(content_type="text/html", body=HTML)
+            await request.fulfill(content_type="text/html", body=NATIVE_HTML if name.startswith("native_") else HTML)
         else:
             await request.abort()
     await context.route("**/*", route)
@@ -69,6 +77,19 @@ async def run_case(browser, name):
         await page.evaluate("installFirstSubmitObserver()")
         editor = page.get_by_role("textbox")
         button = page.get_by_test_id("send-button")
+        if name.startswith("native_"):
+            button = page.get_by_role("button",name="보내기")
+            if name == "native_wrong_app":
+                await editor.locator("[app-mention-name]").evaluate("el => el.setAttribute('app-mention-name','other-app')")
+            if name == "native_wrong_link":
+                await editor.locator("[app-mention-name]").evaluate("el => el.setAttribute('data-prompt-link-href','app://another')")
+            if name == "native_second_chip":
+                await editor.locator("[app-mention-name]").evaluate("el => el.after(el.cloneNode(true))")
+            if name == "native_wrong_button":
+                await button.evaluate("el => el.type='button'")
+            if name == "native_other_form":
+                await button.evaluate("""el => {const f=document.createElement('form'); f.onsubmit=()=>false;
+                    document.body.append(f); f.append(el)}""")
         if name == "unknown_surface":
             await page.get_by_label("Temporary chat").evaluate("el => el.remove()")
         if name == "wrong_chip":
@@ -77,7 +98,7 @@ async def run_case(browser, name):
             await editor.locator("span").evaluate("el => el.replaceWith(el.textContent)")
         if name == "synthetic_event":
             await button.evaluate("el => el.click()")
-        elif name == "enter":
+        elif name in ("enter", "native_enter"):
             await editor.press("Enter")
         else:
             await button.click()
@@ -94,7 +115,7 @@ async def run_case(browser, name):
             await page.evaluate("key => keyed(key)", str(uuid.uuid4()) + ":0:user")
         if name == "ephemeral_duplicate":
             await page.evaluate("key => keyed(key).remove()", key)
-        if name == "second_send":
+        if name in ("second_send", "native_duplicate_send"):
             await button.click()
         if name == "route_change":
             await page.evaluate("id => history.pushState(null, '', '/c/'+id)", str(uuid.uuid4()))
@@ -128,7 +149,7 @@ async def run_case(browser, name):
                 instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
             assert feature.client.request.call_count == 1 and receipt["rcc"]["latestUserTextOccurrenceCount"] == 0
-            expected = "PREPARED" if name in ("click", "enter", "chip_rendered") else "LOOP_START_SOURCE_NOT_FOUND"
+            expected = "PREPARED" if name in ("click", "enter", "chip_rendered", "native_click", "native_enter") else "LOOP_START_SOURCE_NOT_FOUND"
             assert receipt["outcome"] == expected, (name, receipt)
             if expected == "PREPARED":
                 assert result["source_user_turn_key"] == key and receipt["first_submit_hash_matches"] is True

@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "614852a81d4af9067a80eb2720addf5f1387c19f24c40e6131e5d12d113545cf",
+  "source_fingerprint": "7ff4678e3746d37da5df8544797bbab1c4e4439ff71a6a72e4fa3caaf884f4a2",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
     "docs/component-library.v1.json": "77e0f1fde058e9ed9c479baf44a0cf0b78b904aeac044305bcab0b7283eb56f0",
@@ -17,7 +17,7 @@
     "modules/monitor/extension/monitor-bct-thumbnail-projection.js": "844b22e3ce253938e8672d86979ff6d462bdbeb14e55f59452462373ffa4b03d",
     "modules/monitor/extension/monitor-node-token-visual-contract.js": "08e8b59f51a46c31d13784b56beefa8ae3365d076e665a016425b3306282e1bc",
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
-    "modules/rcc/extension/content/conversation_dom.js": "4f099184d78a4464ee277bcea6325fd28d9d193e29da4f9ece126b4905b4ccba",
+    "modules/rcc/extension/content/conversation_dom.js": "8cede36663bc1c774cce10dbae8c2886c3cbf020fb4bc97568b5b9922eace05a",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",

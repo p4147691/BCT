@@ -142,6 +142,9 @@ keep their original meaning. Duplicate submits, competing units, a route
 change or completion invalidate the proof. Solo prepare, start revalidation
 and the matching first Watch consume it. The subsequent reply still needs
 the actual user-to-assistant evidence from the completed conversation.
+The composer can render an empty icon inside the selected app chip. RCC
+checks the chip's app identity and recognizes the enabled, labelled submit
+button in the same form. A second chip or a conflicting app link disqualifies the draft.
 
 RCC counts nested semantic user wrappers with the same role-key and their bubble once. Separate DOM
 turns with the same rendered text remain ambiguous. If the source matches

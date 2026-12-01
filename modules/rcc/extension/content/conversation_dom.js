@@ -846,8 +846,15 @@ async function retainedFirstSubmitSource(key) {
 
 function observeFirstSubmitEvent(event) {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
+  let nativeSubmit = null;
   if (event.type === 'click') {
-    if (!event.target.closest('button[data-testid="send-button"]')) return;
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    if (button.dataset.testid !== 'send-button') {
+      if (!button.matches('button[type="submit"]') || !button.form
+          || !['보내기', 'Send', 'Send message'].includes(button.getAttribute('aria-label'))) return;
+      nativeSubmit = button;
+    }
   } else if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
       || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
       || !event.target.closest('[contenteditable="true"],textarea')) return;
@@ -858,12 +865,21 @@ function observeFirstSubmitEvent(event) {
   const editor = editors[0];
   if (!editor.matches('#prompt-textarea,[role="textbox"],[data-virtualkeyboard="true"]')) return;
   const form = editor.closest('form');
+  if (nativeSubmit && nativeSubmit.form !== form) return;
   if (event.type === 'keydown' ? !editor.contains(event.target) : form && !form.contains(event.target)) return;
   const clone = editor.cloneNode(true);
-  const chips = clone.querySelectorAll('[contenteditable="false"]');
-  if (chips.length !== 1 || chips[0].textContent.trim() !== 'BCT Control') return;
+  const [chip, ...nested] = clone.querySelectorAll('[contenteditable="false"]');
+  if (!chip || chip.textContent.trim() !== 'BCT Control') return;
+  const appUrl = 'app://asdk_app_6ac3a06ea58c819195b90feb131b6da5';
+  if (chip.matches('[app-mention-name],[app-mention-path],[data-prompt-link-href]') || nested.length) {
+    if (chip.getAttribute('app-mention-name') !== 'bct-control'
+        || chip.getAttribute('app-mention-path') !== appUrl
+        || (chip.hasAttribute('data-prompt-link-href') && chip.getAttribute('data-prompt-link-href') !== appUrl)
+        || nested.some(child => !chip.contains(child) || child.textContent.trim()
+          || child.matches('[app-mention-name],[app-mention-path],[data-prompt-link-href]'))) return;
+  }
   if (classifyNewChatSurface().kind !== 'GENERAL_CHAT') return;
-  chips[0].remove();
+  chip.remove();
   const draft = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
   if (!draft || draft.length > 12000) return;
   const at = Date.now();
