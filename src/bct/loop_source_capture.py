@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 
+from bct.integrations.rcc import observation_error_code
 from bct.trace_timing import TRACE_ID
 
 
@@ -154,6 +155,36 @@ class SoloSourceCapture:
         # Ordered scan diagnostics must not retain another conversation's text or identity.
         self.record.setdefault("scan_events", []).append({"position": position, "reason": reason})
 
+    def roster_read(self, phase, roster, unavailable, decision, view_error=None):
+        """Record this call's projection, including a failed lookup before any tab was read."""
+        observation = roster.get("observation") or {}
+        state = observation.get("state")
+        failures = {}
+        for row in unavailable:
+            probe = row.get("state")
+            error = row.get("error")
+            if probe not in ("OPEN", "UNKNOWN", "UNAVAILABLE", "PROBE_TIMEOUT", "PROBE_ERROR"):
+                probe = "OTHER"
+            if error not in ("PROBE_IN_PROGRESS", "PROBE_DEFERRED", "TimeoutError", "RelayUnavailable",
+                             "RelayEffectUnknown", "ValueError", "OSError"):
+                error = "OTHER" if error else "UNREPORTED"
+            key = (probe, error, row.get("cached") is True, observation_error_code(row.get("error_code")) or "")
+            failures[key] = failures.get(key, 0) + 1
+        entry = {"phase": phase, "observed_at_unix_ns": time.time_ns(), "decision": decision,
+                 "observation_state": state if state in ("FRESH", "UNAVAILABLE", "NOT_OBSERVED", "STALE") else None,
+                 "errors": [{"state": s, "error": e, "cached": cached, "code": code or None, "count": count}
+                            for (s, e, cached, code), count in sorted(failures.items())]}
+        for name, source in (("reported_instance_count", observation), ("fresh_instance_count", observation),
+                             ("unavailable_instances", roster)):
+            value = source.get(name)
+            entry[name] = value if type(value) is int and value >= 0 else None
+        if view_error:
+            entry["view_error"] = view_error if view_error in (
+                "CURRENT_NODES_UNAVAILABLE", "MONITOR_SNAPSHOT_UNAVAILABLE", "STATUS_PROVIDER_ERROR",
+                "LOOP_FRESH_STATUS_REQUIRED") else "OTHER"
+        self.record.setdefault("roster_reads", []).append(entry)
+        return entry
+
     def begin_read(self, route):
         if any(route[k] != self.target[k] for k in _ATTACHMENT):
             return False
@@ -169,14 +200,9 @@ class SoloSourceCapture:
 
     def read_failed(self, exc):
         self.record.update(read_finished_at_unix_ns=time.time_ns(), read_error_type=type(exc).__name__)
-        if str(exc) in {
-            "RCC_TRANSPORT_NOT_STARTED", "RCC_TRANSPORT_UNKNOWN_AFTER_DISPATCH",
-            "RCC_INSTANCE_UNAVAILABLE", "RCC_PIPE_SERVER_IDENTITY_UNAVAILABLE",
-            "RCC_PIPE_SERVER_REJECTED", "RCC_PIPE_UNAVAILABLE", "RCC_PIPE_CLOSED_AFTER_DISPATCH",
-            "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH", "RCC_INSTANCE_RESPONSE_MISMATCH",
-            "RCC_STATE_INSTANCE_MISMATCH", "DELAYED_TARGET_NOT_EXACT",
-        }:
-            self.record["read_error"] = str(exc)
+        code = observation_error_code(str(exc))
+        if code or str(exc) == "DELAYED_TARGET_NOT_EXACT":
+            self.record["read_error"] = code or "DELAYED_TARGET_NOT_EXACT"
 
     def received(self, response, submitted_hashes):
         # Only host:result envelopes have passed the transport's request ID check.

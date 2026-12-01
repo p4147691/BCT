@@ -49,6 +49,22 @@ class RelayEffectUnknown(RuntimeError):
     """The request was written but its browser outcome cannot be proved."""
 
 
+def observation_error_code(value: object) -> str | None:
+    """Keep known RCC read errors without any appended instance or transport detail."""
+    if not isinstance(value, str):
+        return None
+    code = value.partition(":")[0]
+    if code in {
+        "RCC_TRANSPORT_NOT_STARTED", "RCC_TRANSPORT_UNKNOWN_AFTER_DISPATCH",
+        "RCC_INSTANCE_UNAVAILABLE", "RCC_PIPE_SERVER_IDENTITY_UNAVAILABLE",
+        "RCC_PIPE_SERVER_REJECTED", "RCC_PIPE_UNAVAILABLE", "RCC_PIPE_CLOSED_AFTER_DISPATCH",
+        "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH", "RCC_INSTANCE_RESPONSE_MISMATCH",
+        "RCC_STATE_INSTANCE_MISMATCH", "RCC_MONITOR_STATE_INVALID",
+    }:
+        return code
+    return None
+
+
 PIPE_FULL_CONTROL = 0x001F019F
 LOCAL_SYSTEM_SID = "S-1-5-18"
 

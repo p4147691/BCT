@@ -47,6 +47,8 @@ LOOP_SUPERVISOR_ROLE = "Loop Supervisor"
 _UUID = re.compile(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")
 _SOLO_REPLACEMENT_WAIT = 20.0
 _SOLO_REPLACEMENT_INTERVAL = 1.5
+_SOLO_ROSTER_WAIT = 2.0
+_SOLO_ROSTER_RECHECKS = 2
 
 
 def loop_delivery_text(text: str) -> tuple[str, bool]:
@@ -118,16 +120,68 @@ class PersistentLoopCoordinator:
         return {"manager": manager, "supervisor": supervisor,
                 "effects": "NONE_READ_ONLY"}
 
-    async def _start_roster(self):
+    async def _start_roster(self, *, solo=False, capture=None, phase="initial"):
+        from bct.monitor_runtime import wait_for_rcc_probes
         from bct.status_views import status_view
 
         if not self.runtime.status_provider:
+            if capture:
+                capture.roster_read(phase, {}, [], "REJECTED", "LOOP_FRESH_STATUS_REQUIRED")
             raise LoopContractError("LOOP_FRESH_STATUS_REQUIRED")
-        snapshot = await asyncio.to_thread(self.runtime.status_provider)
-        roster = status_view(snapshot, "node").get("current_nodes", {})
-        if (roster.get("observation", {}).get("state") != "FRESH"
-                or roster.get("unavailable_instances", 0)):
-            raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
+        cohort = None
+        clock = asyncio.get_running_loop()
+        # A second reader may win the pipe again after the first finishes.
+        # Only the new full snapshot is eligible for source discovery.
+        for attempt in range(_SOLO_ROSTER_RECHECKS + 1):
+            try:
+                snapshot = await asyncio.to_thread(self.runtime.status_provider)
+            except Exception:
+                if capture:
+                    capture.roster_read(phase, {}, [], "REJECTED", "STATUS_PROVIDER_ERROR")
+                raise
+            view = status_view(snapshot, "node")
+            roster = view.get("current_nodes", {})
+            rcc = status_view(snapshot, "rcc").get("rcc")
+            rows = rcc.get("instances") if isinstance(rcc, dict) else None
+            instances = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+            unavailable = [row for row in instances if row.get("state") != "OPEN" or row.get("cached") is True]
+            sessions = {row["instance_id"]: row.get("session_id") for row in instances
+                        if isinstance(row.get("instance_id"), str) and row["instance_id"]}
+            identified = isinstance(rows, list) and len(sessions) == len(rows)
+            observation = roster.get("observation") or {}
+            fresh = observation.get("state") == "FRESH"
+            missing = roster.get("unavailable_instances")
+            complete_inventory = (identified and observation.get("reported_instance_count") == len(instances)
+                                  and observation.get("fresh_instance_count") == len(instances) - len(unavailable))
+            if cohort is not None and (not identified or sessions.keys() != cohort.keys()
+                    or any(session and sessions.get(key) != session for key, session in cohort.items())):
+                decision = "INSTANCE_OR_SESSION_CHANGED"
+            elif (fresh and not unavailable and (cohort is None or complete_inventory)
+                  and (type(missing) is int and missing == 0 or missing is None and cohort is None)):
+                decision = "ACCEPTED"
+            elif (solo and attempt < _SOLO_ROSTER_RECHECKS and complete_inventory
+                  and observation.get("state") in ("FRESH", "UNAVAILABLE")
+                  and type(missing) is int and missing == len(unavailable) > 0
+                  and all(row.get("cached") is True and row.get("error") == "PROBE_IN_PROGRESS"
+                          for row in unavailable)):
+                decision = "WAIT_FOR_PROBE"
+            else:
+                decision = "REJECTED"
+            entry = capture.roster_read(phase, roster, unavailable, decision, view.get("reason")) if capture else None
+            if decision == "ACCEPTED":
+                break
+            if decision != "WAIT_FOR_PROBE":
+                raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
+            if cohort is None:
+                deadline = clock.time() + _SOLO_ROSTER_WAIT
+            cohort = sessions
+            remaining = deadline - clock.time()
+            finished = remaining > 0 and await asyncio.to_thread(
+                wait_for_rcc_probes, {row["instance_id"] for row in unavailable}, remaining)
+            if entry is not None:
+                entry["overlap_wait_finished"] = finished
+            if not finished:
+                raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
         keys = {node.get("conversation_uuid") for node in roster.get("items", [])
                 if node.get("status") == "CONFIRMED" and node.get("source") == "RCC_FRESH"
                 and not node.get("connection", {}).get("disconnected", True)
@@ -141,7 +195,7 @@ class PersistentLoopCoordinator:
         """Bind one live RCC user turn by exact text, independent of tab focus."""
         from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
 
-        snapshot, keys = await self._start_roster()
+        snapshot, keys = await self._start_roster(solo=solo, capture=capture)
         operations = self.runtime.bct.operations
         service = SendDelayedMessageService(
             store=self.runtime.bct.store, operations=operations,
@@ -310,7 +364,7 @@ class PersistentLoopCoordinator:
                     raise LoopContractError("LOOP_SOLO_ORIGIN_LINE_NOT_OBSERVED")
                 await asyncio.sleep(min(_SOLO_REPLACEMENT_INTERVAL, delay))
             # A competitor, attachment or visible source may have changed during rendering.
-            snapshot, keys = await self._start_roster()
+            snapshot, keys = await self._start_roster(solo=solo, capture=capture, phase="source_confirmation")
             if key not in keys:
                 raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
         matches = await asyncio.to_thread(read_candidates)
@@ -330,7 +384,7 @@ class PersistentLoopCoordinator:
             if clock.time() >= deadline:
                 raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_TIMEOUT")
             # A different chat may have become eligible during the wait.
-            snapshot, keys = await self._start_roster()
+            snapshot, keys = await self._start_roster(solo=solo, capture=capture, phase="replacement")
             if key not in keys:
                 raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
             waiting.clear()

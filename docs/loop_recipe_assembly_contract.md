@@ -165,6 +165,21 @@ can be replaced by one terminal reply at the same count. Both the response
 key and hash must change, with a ready input and a unique, matching source
 on the pinned attachment.
 
+Solo intake can wait for an RCC state read already in progress. It does this
+only when that overlap accounts for every unavailable instance. Each wait
+releases the probe lock. Across a roster lookup it waits up to two seconds
+and requests at most two new complete snapshots. It checks the instance set
+and previously observed sessions, then scans every eligible chat in the fresh
+snapshot. A missing instance, changed session or unresolved probe stops intake
+before source selection. This recovery also runs when diagnostic capture is off.
+
+An armed solo source receipt stores each roster observation from that MCP call
+in `roster_reads`. It records the phase, observation time, freshness state,
+reported, fresh and unavailable instance counts, grouped probe errors and the
+decision. Missing counts stay null. A target marked `NOT_VISITED` has no
+target-tab RCC envelope. The same receipt can show a failed roster observation
+followed by a fresh observation and the eventual target read.
+
 RCC counts nested semantic user wrappers with the same role-key and their bubble once. Separate DOM
 turns with the same rendered text remain ambiguous. If the source matches
 the request but cannot be bound, `source_observation` reports the prepare

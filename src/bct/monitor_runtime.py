@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from threading import Lock
+from threading import Condition
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,8 @@ from bct.conversation_network import (
     ensure_observed_node_labels,
     node_labels_for_conversations,
 )
-from bct.integrations.rcc import NamedPipeRelayClient, RelayEffectUnknown, RelayUnavailable, discover_instance_ids
+from bct.integrations.rcc import (NamedPipeRelayClient, RelayEffectUnknown, RelayUnavailable,
+                                  discover_instance_ids, observation_error_code)
 from bct.integrations.native_process import process_matches
 from bct.service_runtime import read_json
 from bct.trace_timing import recent_stages
@@ -136,7 +137,7 @@ def _session_states(root: Path) -> list[dict[str, Any]]:
 
 
 # In-process monitor-only health hints. Never used for relay routing or ACK.
-_RCC_HEALTH_LOCK = Lock()
+_RCC_HEALTH_LOCK = Condition()
 _RCC_HEALTH: dict[str, dict[str, Any]] = {}
 # Reuse the existing open PR #251 classification. A bounded monitor-only
 # timeout is not evidence that the RCC Native Host was disconnected.
@@ -149,6 +150,12 @@ _RCC_RETRIES_PER_PASS = 1
 _RCC_FRESH_TIMEOUT_S = 1.0
 _RCC_RETRY_TIMEOUT_S = 0.6
 _RCC_TIMEOUT_RETRY_TIMEOUT_S = 1.2
+
+
+def wait_for_rcc_probes(instance_ids: set[str], timeout: float) -> bool:
+    """Wait for competing reads to leave the pipe. Their cached rows grant no route."""
+    with _RCC_HEALTH_LOCK:
+        return _RCC_HEALTH_LOCK.wait_for(lambda: _RCC_INFLIGHT.isdisjoint(instance_ids), timeout)
 
 
 def _rcc_probe_status(exc: Exception) -> str:
@@ -189,6 +196,8 @@ def _rcc_cached_row(instance_id: str, hint: dict[str, Any], now: float) -> dict[
         result["last_seen_at"] = hint.get("last_seen_at")
     if hint.get("unavailable"):
         result["retry_in_ms"] = max(0, round((hint.get("retry_at", now) - now) * 1000))
+        if hint.get("error_code"):
+            result["error_code"] = hint["error_code"]
     return result
 
 
@@ -214,11 +223,13 @@ def _rcc_states(instance_ids: list[str]) -> list[dict[str, Any]]:
                 or retry_probes >= _RCC_RETRIES_PER_PASS
             )
         ) or (not hint and first_probes >= _RCC_FIRST_PROBES_PER_PASS)
-        if deferred:
-            results[instance_id] = _rcc_cached_row(instance_id, hint, now)
-            continue
         with _RCC_HEALTH_LOCK:
             if instance_id in _RCC_INFLIGHT:
+                results[instance_id] = {**_rcc_cached_row(instance_id, hint, now),
+                                        "error": "PROBE_IN_PROGRESS"}
+                results[instance_id].pop("error_code", None)
+                continue
+            if deferred:
                 results[instance_id] = _rcc_cached_row(instance_id, hint, now)
                 continue
             _RCC_INFLIGHT.add(instance_id)
@@ -341,13 +352,16 @@ def _rcc_states(instance_ids: list[str]) -> list[dict[str, Any]]:
         except Exception as exc:
             error = type(exc).__name__
             probe_state = _rcc_probe_status(exc)
+            code = observation_error_code(str(exc))
             results[instance_id] = {
                 "instance_id": instance_id, "state": probe_state,
                 "error": error, "tabs": [],
             }
+            if code:
+                results[instance_id]["error_code"] = code
             with _RCC_HEALTH_LOCK:
                 _RCC_HEALTH[instance_id] = {
-                    "unavailable": True, "error": error,
+                    "unavailable": True, "error": error, "error_code": code,
                     "probe_state": probe_state,
                     "retry_at": time.monotonic() + (
                         _RCC_TIMEOUT_RETRY_SECONDS if probe_state == "PROBE_TIMEOUT"
@@ -360,6 +374,7 @@ def _rcc_states(instance_ids: list[str]) -> list[dict[str, Any]]:
         finally:
             with _RCC_HEALTH_LOCK:
                 _RCC_INFLIGHT.discard(instance_id)
+                _RCC_HEALTH_LOCK.notify_all()
     with _RCC_HEALTH_LOCK:
         if len(_RCC_HEALTH) > _RCC_CACHE_LIMIT:
             for key in list(_RCC_HEALTH)[:len(_RCC_HEALTH) - _RCC_CACHE_LIMIT]:

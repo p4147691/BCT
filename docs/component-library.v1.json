@@ -984,7 +984,11 @@
         },
         {
           "path": "src/bct/loop_source_capture.py",
-          "symbol": "SoloSourceCapture (operator-selected prepare_solo and source-confirmation observations)"
+          "symbol": "SoloSourceCapture (same-call roster freshness, probe errors and selected-tab source observations)"
+        },
+        {
+          "path": "src/bct/monitor_runtime.py",
+          "symbol": "wait_for_rcc_probes (bounded wait for overlapping RCC state reads before fresh solo discovery)"
         },
         {
           "path": "src/bct/loop_solo_origin.py",
