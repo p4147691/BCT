@@ -106,6 +106,14 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(zero["rcc"]["latestUserTextOccurrenceCount"], 0)
             self.assertEqual(zero["rcc"]["latestUserTurnKey"], "")
             self.assertNotIn("submitted_hash_matches", zero)
+            self.assertEqual(zero["first_submit_proof_state"], "ABSENT")
+            self.assertIs(client.request.call_args.kwargs["extra"]["captureFirstSubmit"], True)
+            observed.update(firstSubmitSource={"turnKey": prompt}, firstSubmitObservation=reply,
+                            observationState="IN_PROGRESS", terminal=False)
+            rejected = await read_receipt("LOOP_START_SOURCE_NOT_FOUND")
+            self.assertEqual(rejected["first_submit_proof_state"], "REJECTED")
+            self.assertEqual(rejected["invalid_fields"], ["firstSubmitObservation"])
+            self.assertNotIn("firstSubmitSource", rejected["rcc"])
             observed.clear()
             missing = await read_receipt("LOOP_START_SOURCE_NOT_FOUND")
             self.assertNotIn("latestUserTextOccurrenceCount", missing["rcc"])
@@ -117,6 +125,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             selector.write_text(json.dumps({**target, "session_id": "c"*32}))
             skipped = await read_receipt("LOOP_START_SOURCE_NOT_FOUND", state="NOT_VISITED")
             self.assertNotIn("rcc", skipped)
+            self.assertNotIn("captureFirstSubmit", client.request.call_args.kwargs["extra"])
             self.assertNotIn("conversation_key", skipped)
             selector.write_text(json.dumps(target))
             browser._read_target_state.return_value = ("c"*32, [

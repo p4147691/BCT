@@ -419,6 +419,7 @@ if (message.type === 'relay:readLatestAssistant') {
       ? await retainedFirstSubmitSource(actualConversationKey) : null;
     return {
       ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
+      ...(message.captureFirstSubmit === true && {firstSubmitObservation: firstSubmitObservation()}),
       observationState: node ? (terminal ? 'TERMINAL' : 'IN_PROGRESS') : 'EMPTY',
       generating, terminal, inputReady: terminal && composerReady, responseTurnKey,
       latestUserTurnKey, latestUserSha256, latestUserTextOccurrenceCount,

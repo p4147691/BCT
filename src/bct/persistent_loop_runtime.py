@@ -159,6 +159,7 @@ class PersistentLoopCoordinator:
                 observed = service.latest(
                     instance_id=target["instance_id"], conversation_key=key,
                     expected_attachment=(target["session_id"], target["tab_id"], target["window_id"]),
+                    **({"capture_first_submit": True} if capture_target else {}),
                 )
                 if capture_target:
                     capture.received(observed, texts)

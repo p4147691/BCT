@@ -94,6 +94,7 @@ async function getLatestAssistantMessage(message) {
   }
   const result = await browserGateway.sendWithReceiver(tabId, {
     type: 'relay:readLatestAssistant', conversationKey,
+    ...(message.captureFirstSubmit === true && {captureFirstSubmit: true}),
   });
   if (!result || result.ok !== true || String(result.conversationKey || '').toLowerCase() !== conversationKey) {
     return { ok: false, observationState: 'UNKNOWN', error: String(result?.error || 'READ_LATEST_ASSISTANT_UNAVAILABLE') };

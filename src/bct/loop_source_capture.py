@@ -31,7 +31,7 @@ def retained_first_submit(response, conversation_key):
     now = response.get("observedAt")
     if (not isinstance(proof, dict) or response.get("ok") is not True
             or response.get("conversationKey") != conversation_key or proof.get("conversationKey") != conversation_key
-            or response.get("terminal") is not False or response.get("observationState") not in {"IN_PROGRESS", "EMPTY"}
+            or response.get("terminal") is not False or response.get("observationState") not in ("IN_PROGRESS", "EMPTY")
             or response.get("latestUserTurnKey") != "" or response.get("latestUserSha256") != ""
             or response.get("completedLatestUserTurnKey") != ""
             or type(response.get("latestUserTextOccurrenceCount")) is not int or response["latestUserTextOccurrenceCount"] != 0
@@ -113,9 +113,16 @@ class SoloSourceCapture:
             else:
                 invalid.append(key)
         for key, kind in (("ok", bool), ("tabId", int), ("windowId", int), ("observedAt", int),
-                          ("latestUserTextOccurrenceCount", int)):
+                          ("latestUserTextOccurrenceCount", int), ("terminal", bool)):
             if key in response:
                 if response[key] is None or type(response[key]) is kind:
+                    values[key] = response[key]
+                else:
+                    invalid.append(key)
+        for key, allowed in (("observationState", ("EMPTY", "IN_PROGRESS", "TERMINAL", "NOT_APPLIED", "UNKNOWN")),
+                             ("firstSubmitObservation", ("UNARMED", "ARMED", "PROVISIONAL", "KEY_OBSERVED", "BOUND", "RELEASED"))):
+            if key in response:
+                if response[key] is None or response[key] in allowed:
                     values[key] = response[key]
                 else:
                     invalid.append(key)
@@ -131,6 +138,9 @@ class SoloSourceCapture:
                 invalid.append("error")
         self.record.update(rcc=values, invalid_fields=invalid, submitted_sha256=sorted(submitted_hashes))
         proof = retained_first_submit(response, self.record.get("conversation_key"))
+        self.record["first_submit_proof_state"] = "ABSENT"
+        if "firstSubmitSource" in response:
+            self.record["first_submit_proof_state"] = "ACCEPTED" if proof else "REJECTED"
         if proof:
             self.record["rcc"]["firstSubmitSource"] = proof
             self.record["first_submit_hash_matches"] = proof["sha256"] in submitted_hashes

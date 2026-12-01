@@ -54,10 +54,23 @@ CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthe
          "wrong_text", "duplicate_keyed", "another_turn", "second_send", "route_change",
          "expired", "terminal", "no_bound_key", "ephemeral_duplicate", "wrong_instruction", "unknown_surface",
          "native_click", "native_enter", "native_wrong_app", "native_wrong_link", "native_second_chip",
-         "native_wrong_button", "native_other_form", "native_duplicate_send")
+         "native_wrong_button", "native_other_form", "native_duplicate_send",
+         "native_provisional_control", "native_provisional", "native_provisional_nested", "native_provisional_unresolved",
+         "native_provisional_replaced", "native_provisional_duplicate", "native_provisional_wrong_text",
+         "native_provisional_changed", "native_provisional_later_turn", "native_provisional_route_change",
+         "native_provisional_no_alias", "native_provisional_extra_bubble")
 
 
-async def run_case(browser, name):
+async def trace_retention(page, phase):
+    state = await page.evaluate("""async () => {
+        if (firstSubmit) await Promise.all([...firstSubmit.pending]);
+        return {attempted: firstSubmitAttempted, retained: !!firstSubmit,
+                bound: !!firstSubmit?.bound, userUnits: getMessageUnits('user').length};
+    }""")
+    return dict(phase=phase, **state)
+
+
+async def run_case(browser, name, *, verify_capture=True):
     conversation, user, temporary = [str(uuid.uuid4()) for _ in range(3)]
     key = user + ":0:user"
     context = await browser.new_context(service_workers="block")
@@ -71,10 +84,18 @@ async def run_case(browser, name):
         page = await context.new_page()
         await page.goto(ORIGIN)
         await page.add_script_tag(content=FIXTURE)
-        for script in ("relay_core.js", "content/conversation_dom.js", "content/simple_relay_executor.js",
-                       "content/content_router.js"):
+        await page.evaluate("chrome.runtime.sendMessage = async () => ({ok:true})")
+        manifest = json.loads((EXT / "manifest.json").read_bytes())
+        for script in manifest["content_scripts"][0]["js"]:
             await page.add_script_tag(path=EXT / script)
-        await page.evaluate("installFirstSubmitObserver()")
+        await page.add_script_tag(content="""
+            const endpointSessionReady = Promise.resolve(), endpointSessionId = 'b'.repeat(32);
+            async function loadState() {return {settings:{instanceId:'a'.repeat(32)}};}
+            const browserGateway = {
+              getExactTab: async () => ({windowId:3,url:location.href}), isChatTab: () => true,
+              sendWithReceiver: (_,msg) => new Promise(resolve => receive(msg,{id:'fixture'},resolve))
+            };""")
+        await page.add_script_tag(path=EXT / "domain/tab_group_service.js")
         editor = page.get_by_role("textbox")
         button = page.get_by_test_id("send-button")
         if name.startswith("native_"):
@@ -102,13 +123,46 @@ async def run_case(browser, name):
             await editor.press("Enter")
         else:
             await button.click()
-        await page.evaluate("window.original = bubble(); main.append(original)")
+        trace = [await trace_retention(page, "submit")]
+        provisional = name.startswith("native_provisional")
+        rendered = "BCT Control " + PROMPT
+        await page.evaluate("""([text,attach]) => {window.original = bubble(); if(text) original.textContent=text;
+            if(attach) main.append(original)}""", [rendered if provisional else None, name != "native_provisional_no_alias"])
         await page.evaluate("id => history.replaceState(null, '', '/c/local-chatgpt%3A'+id)", temporary)
         text = {"chip_rendered": "BCT Control " + PROMPT, "wrong_text": "A different source."}.get(name)
-        await page.evaluate("([key,text]) => {window.actual = keyed(key,text); original.hidden = true}", [key, text])
+        initial = "local-" + temporary + ":0:user" if provisional and name != "native_provisional_control" else key
+        if name == "native_provisional_later_turn":
+            initial = user + ":1:user"
+        await page.evaluate("""([key,text,other]) => {
+            window.actual = keyed(key,text); original.hidden = true;
+            if(other) actual.firstElementChild.dataset.contentSearchUnitKey = other;
+        }""", [initial, (("Another source" if name == "native_provisional_wrong_text" else rendered)
+                         if provisional else text),
+               "pending:0:user" if name == "native_provisional_nested" else None])
+        trace.append(await trace_retention(page, "initial_key_on_temporary_route"))
         if name == "no_bound_key":
             await page.evaluate("actual.remove()")
         await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
+        if provisional:
+            trace.append(await trace_retention(page, "same_nodes_on_saved_route"))
+            if name == "native_provisional_duplicate":
+                await page.evaluate("([key,text]) => keyed(key,text)", [initial, rendered])
+            if name == "native_provisional_extra_bubble":
+                await page.evaluate("actual.firstElementChild.append(bubble())")
+            if name == "native_provisional_changed":
+                await page.evaluate("""() => { actual.dataset.chatgptSearchUnitKey =
+                    actual.firstElementChild.dataset.contentSearchUnitKey = 'different:0:user'; }""")
+            if name == "native_provisional_route_change":
+                await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", str(uuid.uuid4()))
+                await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
+            if name == "native_provisional_replaced":
+                await page.evaluate("""() => {const user = actual.querySelector('[data-user-message-bubble]');
+                    user.replaceWith(user.cloneNode(true));}""")
+            if name != "native_provisional_unresolved":
+                await page.evaluate("""key => {actual.dataset.chatgptSearchUnitKey =
+                    actual.firstElementChild.dataset.contentSearchUnitKey = key;}""", key)
+            trace.append(await trace_retention(page, "final_key_observation"))
+            await page.evaluate("actual.remove()")
         if name == "duplicate_keyed":
             await page.evaluate("key => keyed(key)", key)
         if name == "another_turn":
@@ -125,6 +179,7 @@ async def run_case(browser, name):
         if name == "terminal":
             await page.evaluate("actual.dataset.talvtTurnState = 'complete'")
         await page.evaluate("main.replaceChildren()")
+        trace.append(await trace_retention(page, "user_absent_at_read"))
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "state.sqlite")
             work_id = "first-submit-check"
@@ -139,7 +194,8 @@ async def run_case(browser, name):
             def read(**request):
                 assert request["command"] == "read-latest-assistant"
                 assert request["extra"]["conversationKey"] == conversation
-                response = asyncio.run_coroutine_threadsafe(page.evaluate("id => read(id)", conversation), loop).result(10)
+                response = asyncio.run_coroutine_threadsafe(
+                    page.evaluate("args => getLatestAssistantMessage(args)", request["extra"]), loop).result(10)
                 return dict(response, type="host:result", requestId=request["request_id"], tabId=2, windowId=3)
             feature.client.request.side_effect = read
             ops = SimpleNamespace(capabilities=("browser",), _features={"browser": feature})
@@ -149,15 +205,27 @@ async def run_case(browser, name):
                 instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
             assert feature.client.request.call_count == 1 and receipt["rcc"]["latestUserTextOccurrenceCount"] == 0
-            expected = "PREPARED" if name in ("click", "enter", "chip_rendered", "native_click", "native_enter") else "LOOP_START_SOURCE_NOT_FOUND"
-            assert receipt["outcome"] == expected, (name, receipt)
+            expected = "PREPARED" if name in ("click", "enter", "chip_rendered", "native_click", "native_enter",
+                                               "native_provisional_control", "native_provisional", "native_provisional_nested") else "LOOP_START_SOURCE_NOT_FOUND"
+            assert receipt["outcome"] == expected, dict(case=name, trace=trace, **receipt)
+            if verify_capture:
+                state = receipt["rcc"]["firstSubmitObservation"]
+                end = trace[-1]
+                if end["bound"]:
+                    assert state == "BOUND"
+                elif not end["retained"]:
+                    assert state == ("RELEASED" if end["attempted"] else "UNARMED")
+                regular = await page.evaluate("id => read(id)", conversation)
+                assert "firstSubmitObservation" not in regular
+                assert receipt["first_submit_proof_state"] == (
+                    "ACCEPTED" if "firstSubmitSource" in regular else "ABSENT")
             if expected == "PREPARED":
                 assert result["source_user_turn_key"] == key and receipt["first_submit_hash_matches"] is True
             elif name == "wrong_instruction":
                 assert receipt["first_submit_hash_matches"] is False
             else:
                 assert "firstSubmitSource" not in receipt["rcc"]
-            return dict(case=name, **receipt)
+            return dict(case=name, trace=trace, **receipt)
     finally:
         await context.close()
 

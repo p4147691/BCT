@@ -145,6 +145,11 @@ the actual user-to-assistant evidence from the completed conversation.
 The composer can render an empty icon inside the selected app chip. RCC
 checks the chip's app identity and recognizes the enabled, labelled submit
 button in the same form. A second chip or a conflicting app link disqualifies the draft.
+On the temporary conversation route, one or two nested provisional search
+wrappers can identify the same physical bubble alongside the original optimistic
+node. RCC waits for the durable first-turn key on that bubble and saved URL.
+Competing bubbles, a changed provisional identity, or removal before binding
+invalidate the observation.
 
 RCC counts nested semantic user wrappers with the same role-key and their bubble once. Separate DOM
 turns with the same rendered text remain ambiguous. If the source matches
@@ -204,3 +209,9 @@ Unrecognized identifiers or types appear in invalid_fields. submitted_hash_match
 is present when there is a valid observed hash. Start-time revalidation and
 independent RCC probes do not write these receipts. WRITE_FAILED reports a
 local evidence failure while preserving the source decision.
+The selected read requests a snapshot of the existing document observer.
+`UNARMED`, `ARMED`, `PROVISIONAL`, `KEY_OBSERVED`, `BOUND` and `RELEASED`
+describe its state at read time. RELEASED includes expiry and invalidation.
+`first_submit_proof_state` records whether the reply omitted the proof,
+included a rejected proof, or supplied one that passed the Core envelope checks.
+The submitted hash match is recorded separately.

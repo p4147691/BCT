@@ -759,6 +759,43 @@ function forgetFirstSubmit() {
   firstSubmit = null;
 }
 
+// A temporary search wrapper may appear before the first durable turn ID.
+// Its only use is continuity of the physical bubble, never source evidence.
+function observeFirstSubmitKey(record, keyed, temporary, conversation) {
+  const turn = keyed.length === 1 ? messageUnitIdentity(keyed[0]) : '';
+  if (!keyed.length) return record.provisional ? null : '';
+  if (firstSubmitKey.test(turn)) {
+    if (record.turn && record.turn !== turn) return null;
+    if (record.provisional) {
+      const bubbles = keyed[0].querySelectorAll('[data-user-message-bubble="true"]');
+      if (!conversation || bubbles.length !== 1 || bubbles[0] !== record.provisional.bubble.deref()) return null;
+      delete record.provisional;
+    }
+    return turn;
+  }
+  if (record.turn || keyed.length > 2 || !record.alias ||
+      (!record.provisional && !temporary)) return null;
+  const wrappers = keyed.map(unit => {
+    const id = messageUnitIdentity(unit);
+    const bubbles = unit.querySelectorAll('[data-user-message-bubble="true"]');
+    if (!unit.matches('[data-content-search-unit-key$=":user"],[data-chatgpt-search-unit-key$=":user"]') ||
+        id.length > 160 || !id.endsWith(':user') || firstSubmitKey.test(id) ||
+        /:[1-9]\d*:user$/.test(id) || bubbles.length !== 1) return null;
+    return {unit, id, bubble: bubbles[0]};
+  });
+  const bubble = wrappers[0]?.bubble;
+  if (!bubble || bubble === record.alias.deref() || wrappers.some(item => item?.bubble !== bubble)) return null;
+  if (record.provisional) {
+    const prior = record.provisional;
+    if (prior.bubble.deref() !== bubble || wrappers.length !== prior.wrappers.length ||
+        wrappers.some(({unit, id}, i) => prior.wrappers[i].node.deref() !== unit || prior.wrappers[i].id !== id)) return null;
+  } else {
+    record.provisional = {bubble: new WeakRef(bubble),
+      wrappers: wrappers.map(({unit, id}) => ({node: new WeakRef(unit), id}))};
+  }
+  return '';
+}
+
 function sampleFirstSubmit() {
   const record = firstSubmit;
   if (!record) return;
@@ -776,7 +813,7 @@ function sampleFirstSubmit() {
   const users = getMessageUnits('user');
   const keyed = users.filter(unit => messageUnitIdentity(unit));
   const bare = users.filter(unit => !messageUnitIdentity(unit));
-  if (keyed.length > 1 || bare.length > 1) return forgetFirstSubmit();
+  if (bare.length > 1) return forgetFirstSubmit();
   if (bare.length) {
     // Recognize only the original optimistic node seen before the keyed turn.
     if (record.alias?.deref() !== bare[0]) {
@@ -784,17 +821,15 @@ function sampleFirstSubmit() {
       record.alias = new WeakRef(bare[0]);
     }
   }
-  const turn = keyed.length ? messageUnitIdentity(keyed[0]) : '';
-  if (turn && (!firstSubmitKey.test(turn) || (record.turn && record.turn !== turn))) {
-    return forgetFirstSubmit();
-  }
+  const turn = observeFirstSubmitKey(record, keyed, temporary, key);
+  if (turn === null) return forgetFirstSubmit();
   if (turn) record.turn = turn;
   for (const unit of users) {
     record.seen.add(unit);
     unit.querySelectorAll(submitUserSelector).forEach(child => record.seen.add(child));
     const value = messageUnitText(unit, 'user');
     if (!value || value.length > 12020) return forgetFirstSubmit();
-    const semantic = unit === keyed[0];
+    const semantic = !!turn && unit === keyed[0];
     const bound = !!(key && semantic);
     const check = Promise.all([record.draftHashes, newChatTextSha256(value)]).then(([draft, sha]) => {
       if (record !== firstSubmit) return;
@@ -832,6 +867,14 @@ function firstSubmitMutations(changes) {
     }
   }
   if (relevant) sampleFirstSubmit();
+}
+
+function firstSubmitObservation() {
+  if (!firstSubmitAttempted) return 'UNARMED';
+  if (!firstSubmit) return 'RELEASED';
+  if (firstSubmit.bound) return 'BOUND';
+  if (firstSubmit.turn) return 'KEY_OBSERVED';
+  return firstSubmit.provisional ? 'PROVISIONAL' : 'ARMED';
 }
 
 async function retainedFirstSubmitSource(key) {

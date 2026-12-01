@@ -1666,7 +1666,7 @@ class SendDelayedMessageService:
         target = matches[0]
         return (session_id, int(target["tabId"]), int(target["windowId"]))
 
-    def latest(self, *, instance_id: str, conversation_key: str, expected_attachment=None):
+    def latest(self, *, instance_id: str, conversation_key: str, expected_attachment=None, capture_first_submit=False):
         import secrets
         session, tab, window = self._locate(instance_id, conversation_key)
         if expected_attachment is not None and (session, tab, window) != expected_attachment:
@@ -1676,7 +1676,8 @@ class SendDelayedMessageService:
             request_id="delayed-read-" + secrets.token_hex(12),
             command="read-latest-assistant",
             extra={"instanceId":instance_id, "sessionId":session,
-                   "tabId":tab,"windowId":window,"conversationKey":conversation_key},
+                   "tabId":tab,"windowId":window,"conversationKey":conversation_key,
+                   **({"captureFirstSubmit": True} if capture_first_submit and expected_attachment is not None else {})},
             timeout_s=5.0,
         )
 
