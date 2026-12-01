@@ -148,8 +148,22 @@ button in the same form. A second chip or a conflicting app link disqualifies th
 On the temporary conversation route, one or two nested provisional search
 wrappers can identify the same physical bubble alongside the original optimistic
 node. RCC waits for the durable first-turn key on that bubble and saved URL.
-Competing bubbles, a changed provisional identity, or removal before binding
-invalidate the observation.
+If that provisional bubble detaches, RCC keeps its verified rendered hash,
+submit time and a random observation ID in the original document. Once all
+user elements disappear on the saved conversation URL, a new unique bubble
+can bind the first-turn key with the same hash. A second submit, competing
+bubbles, a conversation change, completion or the existing two-minute expiry
+invalidates the observation.
+
+When solo preparation sees this exact empty interval, it reads the same
+attachment every 1.5 seconds for up to 20 seconds. It requires the original
+observation ID, timestamp, hash and a durable first-turn key, then rechecks
+the fresh roster for competing matches. Each read releases the native pipe
+before the next wait. A timeout or lost identity stops preparation before
+the first Watch. For a recovered first Watch, an in-progress tool placeholder
+can be replaced by one terminal reply at the same count. Both the response
+key and hash must change, with a ready input and a unique, matching source
+on the pinned attachment.
 
 RCC counts nested semantic user wrappers with the same role-key and their bubble once. Separate DOM
 turns with the same rendered text remain ambiguous. If the source matches
@@ -210,8 +224,10 @@ is present when there is a valid observed hash. Start-time revalidation and
 independent RCC probes do not write these receipts. WRITE_FAILED reports a
 local evidence failure while preserving the source decision.
 The selected read requests a snapshot of the existing document observer.
-`UNARMED`, `ARMED`, `PROVISIONAL`, `KEY_OBSERVED`, `BOUND` and `RELEASED`
+`UNARMED`, `ARMED`, `PROVISIONAL`, `AWAITING_REPLACEMENT`, `KEY_OBSERVED`, `BOUND` and `RELEASED`
 describe its state at read time. RELEASED includes expiry and invalidation.
 `first_submit_proof_state` records whether the reply omitted the proof,
 included a rejected proof, or supplied one that passed the Core envelope checks.
 The submitted hash match is recorded separately.
+On a reread the receipt retains previous selected-tab envelopes with their
+own request IDs and times in `prior_reads`; the last read remains at top level.

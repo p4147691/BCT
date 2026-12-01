@@ -43,6 +43,33 @@ def retained_first_submit(response, conversation_key):
     return {key: proof[key] for key in ("conversationKey", "turnKey", "sha256", "submittedAt")}
 
 
+def replacement_observation(response, target):
+    """Validate a trusted gap marker against the current, exact RCC read."""
+    marker = response.get("firstSubmitRecovery")
+    if (not isinstance(marker, dict) or response.get("ok") is not True
+            or marker.get("conversationKey") != target["conversation_key"]
+            or response.get("conversationKey") != target["conversation_key"]
+            or type(response.get("tabId")) is not int or response["tabId"] != target["tab_id"]
+            or type(response.get("windowId")) is not int or response["windowId"] != target["window_id"]
+            or not _identifier(marker.get("observationId"), _UUID)
+            or not _identifier(marker.get("sha256"), r"[0-9a-f]{64}")
+            or type(marker.get("submittedAt")) is not int or type(response.get("observedAt")) is not int
+            or not 0 <= response["observedAt"] - marker["submittedAt"] < 120000
+            or response.get("terminal") is not False or response.get("observationState") not in ("IN_PROGRESS", "EMPTY")
+            or response.get("completedLatestUserTurnKey") != ""
+            or type(response.get("latestUserTextOccurrenceCount")) is not int):
+        return None
+    turn = marker.get("turnKey")
+    if turn == "":
+        if (response["latestUserTextOccurrenceCount"] != 0 or response.get("latestUserTurnKey") != ""
+                or response.get("latestUserSha256") != ""):
+            return None
+    elif (not _identifier(turn, rf"{_UUID}:0:user") or response["latestUserTextOccurrenceCount"] != 1
+          or response.get("latestUserTurnKey") != turn or response.get("latestUserSha256") != marker["sha256"]):
+        return None
+    return {key: marker[key] for key in ("observationId", "submittedAt", "sha256", "turnKey")}
+
+
 class SoloSourceCapture:
     @classmethod
     def armed(cls, state_path, work_id):
@@ -76,6 +103,12 @@ class SoloSourceCapture:
     def begin_read(self, route):
         if any(route[k] != self.target[k] for k in _ATTACHMENT):
             return False
+        if "read_started_at_unix_ns" in self.record:
+            # Keep each actual envelope separate from the next read, including failures.
+            fields = ("read_started_at_unix_ns", "read_finished_at_unix_ns", "conversation_key", "read_state",
+                      "rcc", "invalid_fields", "submitted_hash_matches", "first_submit_hash_matches",
+                      "first_submit_proof_state", "read_error", "read_error_type")
+            self.record.setdefault("prior_reads", []).append({k: self.record.pop(k) for k in fields if k in self.record})
         self.record.update(conversation_key=route["conversation_key"], read_state="NO_REPLY",
                            read_started_at_unix_ns=time.time_ns())
         return True
@@ -120,7 +153,7 @@ class SoloSourceCapture:
                 else:
                     invalid.append(key)
         for key, allowed in (("observationState", ("EMPTY", "IN_PROGRESS", "TERMINAL", "NOT_APPLIED", "UNKNOWN")),
-                             ("firstSubmitObservation", ("UNARMED", "ARMED", "PROVISIONAL", "KEY_OBSERVED", "BOUND", "RELEASED"))):
+                             ("firstSubmitObservation", ("UNARMED", "ARMED", "PROVISIONAL", "AWAITING_REPLACEMENT", "KEY_OBSERVED", "BOUND", "RELEASED"))):
             if key in response:
                 if response[key] is None or response[key] in allowed:
                     values[key] = response[key]
@@ -136,6 +169,12 @@ class SoloSourceCapture:
                 values["error"] = error
             else:
                 invalid.append("error")
+        if "firstSubmitRecovery" in response:
+            marker = replacement_observation(response, {**self.target, "conversation_key": self.record.get("conversation_key")})
+            if marker:
+                values["firstSubmitRecovery"] = marker
+            else:
+                invalid.append("firstSubmitRecovery")
         self.record.update(rcc=values, invalid_fields=invalid, submitted_sha256=sorted(submitted_hashes))
         proof = retained_first_submit(response, self.record.get("conversation_key"))
         self.record["first_submit_proof_state"] = "ABSENT"

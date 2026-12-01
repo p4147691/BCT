@@ -763,7 +763,21 @@ function forgetFirstSubmit() {
 // Its only use is continuity of the physical bubble, never source evidence.
 function observeFirstSubmitKey(record, keyed, temporary, conversation) {
   const turn = keyed.length === 1 ? messageUnitIdentity(keyed[0]) : '';
-  if (!keyed.length) return record.provisional ? null : '';
+  if (!keyed.length && record.provisional) {
+    if (record.provisional.bubble.deref()?.isConnected) return null;
+    // The optimistic wrapper was detached. Only a previously sampled hash
+    // can anchor this gap; the provisional key itself is never a turn ID.
+    record.replacement = {id: crypto.randomUUID(), prior: record.provisional};
+    delete record.provisional;
+  }
+  if (!keyed.length) return '';
+  if (record.replacement && !record.turn) {
+    const bubbles = keyed[0].querySelectorAll('[data-user-message-bubble="true"]');
+    if (!conversation || !record.replacement.sawEmpty || !firstSubmitKey.test(turn) ||
+        bubbles.length !== 1 || record.alias?.deref()?.isConnected ||
+        record.replacement.prior.bubble.deref()?.isConnected) return null;
+    return turn;
+  }
   if (firstSubmitKey.test(turn)) {
     if (record.turn && record.turn !== turn) return null;
     if (record.provisional) {
@@ -823,6 +837,7 @@ function sampleFirstSubmit() {
   }
   const turn = observeFirstSubmitKey(record, keyed, temporary, key);
   if (turn === null) return forgetFirstSubmit();
+  if (record.replacement && key && !users.length) record.replacement.sawEmpty = true;
   if (turn) record.turn = turn;
   for (const unit of users) {
     record.seen.add(unit);
@@ -830,11 +845,16 @@ function sampleFirstSubmit() {
     const value = messageUnitText(unit, 'user');
     if (!value || value.length > 12020) return forgetFirstSubmit();
     const semantic = !!turn && unit === keyed[0];
+    const provisional = !turn && keyed.includes(unit) ? record.provisional : null;
     const bound = !!(key && semantic);
     const check = Promise.all([record.draftHashes, newChatTextSha256(value)]).then(([draft, sha]) => {
       if (record !== firstSubmit) return;
-      if (!draft.includes(sha) || (semantic && record.sha && record.sha !== sha)) {
+      if (!draft.includes(sha) || (semantic && record.sha && record.sha !== sha) ||
+          (semantic && record.replacement && record.replacement.prior.sha !== sha)) {
         forgetFirstSubmit();
+      } else if (provisional) {
+        if (provisional.sha && provisional.sha !== sha) forgetFirstSubmit();
+        else provisional.sha = sha;
       } else if (semantic) {
         record.sha = sha;
         if (bound) record.bound = true;
@@ -873,8 +893,20 @@ function firstSubmitObservation() {
   if (!firstSubmitAttempted) return 'UNARMED';
   if (!firstSubmit) return 'RELEASED';
   if (firstSubmit.bound) return 'BOUND';
+  if (firstSubmit.replacement) return 'AWAITING_REPLACEMENT';
   if (firstSubmit.turn) return 'KEY_OBSERVED';
   return firstSubmit.provisional ? 'PROVISIONAL' : 'ARMED';
+}
+
+async function firstSubmitRecovery(key) {
+  const record = firstSubmit;
+  if (!record?.replacement) return null;
+  sampleFirstSubmit();
+  while (record === firstSubmit && record.pending.size) await Promise.all([...record.pending]);
+  if (record !== firstSubmit || record.key !== key || currentConversationKey() !== key ||
+      Date.now() >= record.expires || !record.replacement.sawEmpty || !record.replacement.prior.sha) return null;
+  return {conversationKey: key, observationId: record.replacement.id, submittedAt: record.at,
+    sha256: record.replacement.prior.sha, turnKey: record.bound ? record.turn : ''};
 }
 
 async function retainedFirstSubmitSource(key) {

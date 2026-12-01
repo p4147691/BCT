@@ -417,8 +417,14 @@ if (message.type === 'relay:readLatestAssistant') {
       && !turnIsGenerating(latestTurn) && !connectionProblem().disconnected);
     const firstSubmitSource = !terminal && !latestUserUnit && typeof retainedFirstSubmitSource === 'function'
       ? await retainedFirstSubmitSource(actualConversationKey) : null;
+    const recovery = !terminal && typeof firstSubmitRecovery === 'function'
+      ? await firstSubmitRecovery(actualConversationKey) : null;
+    // A replacement may bind during the async hashes above. An empty DOM
+    // snapshot can only report the gap; the next read verifies its live key.
+    if (recovery && !latestUserUnit) recovery.turnKey = '';
     return {
       ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
+      ...(recovery && {firstSubmitRecovery: recovery}),
       ...(message.captureFirstSubmit === true && {firstSubmitObservation: firstSubmitObservation()}),
       observationState: node ? (terminal ? 'TERMINAL' : 'IN_PROGRESS') : 'EMPTY',
       generating, terminal, inputReady: terminal && composerReady, responseTurnKey,

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
-from .loop_source_capture import entry_run_suffix, retained_first_submit
+from .loop_source_capture import entry_run_suffix, replacement_observation, retained_first_submit
 from .continuation_primitives import (
     ActionRequest, Alarm, ContinuationContext, ContinuationDecision,
     ContinuationRoute, branch_for_decision, response_ready_alarm,
@@ -522,6 +522,13 @@ class DurableWatchLedger:
                             ("first_submit_at" not in context and (type(baseline.get("latestUserTextOccurrenceCount")) is not int
                              or baseline["latestUserTextOccurrenceCount"] != 1))):
                         raise ValueError("LOOP_PREPARED_SOURCE_CHANGED")
+                    if watched_session_id and baseline.get("observationState") == "IN_PROGRESS":
+                        marker = replacement_observation(baseline, {"conversation_key": conversation_key,
+                            "tab_id": watched_tab_id, "window_id": watched_window_id})
+                        if (marker and marker["turnKey"] and context["baseline_key"]
+                                and type(context["baseline_count"]) is int and context["baseline_count"] > 0
+                                and re.fullmatch(r"[a-f0-9]{64}", context["baseline_sha"])):
+                            context["first_submit_replacement_id"] = marker["observationId"]
             if exclusive_conversation_watch:
                 overlapping = db.execute(
                     "SELECT task_id,generation FROM delayed_send_watches "
@@ -1936,11 +1943,20 @@ class SendDelayedMessageService:
             return {}
         instance, worker=ctx["instance_id"],row["conversation_key"]
         binding = loop_observed_send_binding(ctx)
+        replaced = ctx.get("execution_path") == "LOOP" and bool(ctx.get("first_submit_replacement_id"))
+        if replaced:
+            binding = (ctx["watched_session_id"], ctx["watched_tab_id"], ctx["watched_window_id"])
         observed = (self.latest(instance_id=instance, conversation_key=worker,
                                 expected_attachment=binding)
                     if binding else self.latest(instance_id=instance, conversation_key=worker))
         if observed.get("ok") is not True:
             return reject("RCC_READ_UNAVAILABLE")
+        if replaced and (observed.get("conversationKey"), observed.get("tabId"), observed.get("windowId")) != (
+                worker, ctx["watched_tab_id"], ctx["watched_window_id"]):
+            return reject("RCC_READ_UNAVAILABLE")
+        if replaced and any(type(observed.get(k)) is not int for k in (
+                "latestUserTextOccurrenceCount", "responseSourceUserTextOccurrenceCount", "responseTurnCount")):
+            return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         current_count=observed.get("responseTurnCount")
         baseline_count=ctx.get("baseline_count")
         if not isinstance(current_count,int) or not isinstance(baseline_count,int):
@@ -1961,7 +1977,7 @@ class SendDelayedMessageService:
             return reject("SOURCE_KEY_OR_SHA_MISSING")
         if (observed.get("latestUserTextOccurrenceCount") != 1
                 or observed.get("responseSourceUserTextOccurrenceCount") != 1
-                ) and (planned_source or "first_submit_at" in ctx or source_key.startswith("fallback-turn-")):
+                ) and (planned_source or replaced or "first_submit_at" in ctx or source_key.startswith("fallback-turn-")):
             return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         observed_source_key = str(observed.get("responseSourceUserTurnKey") or "")
         observed_latest_key = str(observed.get("latestUserTurnKey") or "")
@@ -2068,7 +2084,11 @@ class SendDelayedMessageService:
             str(observed.get("responseSha256") or "") != ctx.get("baseline_sha")
             and str(observed.get("responseTurnKey") or "") != ctx.get("baseline_key")
         )
-        if not (changed or (trusted_self_source and response_changed)):
+        # A tool placeholder can be replaced by one terminal reply without
+        # increasing the count. Both the reply key and hash must change.
+        replaced_reply = (replaced and current_count == baseline_count and response_changed
+                          and observed.get("observationState") == "TERMINAL")
+        if not (changed or (trusted_self_source and response_changed) or replaced_reply):
             return reject("RESPONSE_NOT_NEW")
         response_key = str(observed.get("responseTurnKey") or "")
         same_inflight_turn_completed = (

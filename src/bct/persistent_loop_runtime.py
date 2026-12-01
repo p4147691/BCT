@@ -19,7 +19,7 @@ from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
-from bct.loop_source_capture import SoloSourceCapture, entry_run_suffix, retained_first_submit
+from bct.loop_source_capture import SoloSourceCapture, entry_run_suffix, replacement_observation, retained_first_submit
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
 from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL, LoopTurnRunner, LoopTurns
@@ -43,6 +43,8 @@ LOOP_OUTPUT_CONTRACT = (
 LOOP_SUPERVISOR_ROLE = "Loop Supervisor"
 
 _UUID = re.compile(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")
+_SOLO_REPLACEMENT_WAIT = 20.0
+_SOLO_REPLACEMENT_INTERVAL = 1.5
 
 
 def loop_delivery_text(text: str) -> tuple[str, bool]:
@@ -113,9 +115,7 @@ class PersistentLoopCoordinator:
         return {"manager": manager, "supervisor": supervisor,
                 "effects": "NONE_READ_ONLY"}
 
-    async def resolve_start_manager(self, instruction: str, *, capture=None, solo=False) -> tuple[dict, str, str]:
-        """Bind one live RCC user turn by exact text, independent of tab focus."""
-        from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
+    async def _start_roster(self):
         from bct.status_views import status_view
 
         if not self.runtime.status_provider:
@@ -131,6 +131,13 @@ class PersistentLoopCoordinator:
                 and _UUID.fullmatch(node.get("conversation_uuid") or "")}
         if len(keys) > 24:
             raise LoopContractError("LOOP_START_SOURCE_TOO_MANY_CHATS")
+        return snapshot, keys
+
+    async def resolve_start_manager(self, instruction: str, *, capture=None, solo=False) -> tuple[dict, str, str]:
+        """Bind one live RCC user turn by exact text, independent of tab focus."""
+        from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
+
+        snapshot, keys = await self._start_roster()
         operations = self.runtime.bct.operations
         service = SendDelayedMessageService(
             store=self.runtime.bct.store, operations=operations,
@@ -149,12 +156,14 @@ class PersistentLoopCoordinator:
         texts = {_rcc_submitted_text_sha256(value): value for value in candidates}
         rejections = []
         nonmatching_observations = 0
+        waiting = {}
 
-        def read(key):
-            nonlocal nonmatching_observations
+        def read_exact(key, pinned_target=None):
             capture_target = False
             try:
                 target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
+                if pinned_target is not None and target != pinned_target:
+                    raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
                 capture_target = capture is not None and capture.begin_read(target)
                 observed = service.latest(
                     instance_id=target["instance_id"], conversation_key=key,
@@ -163,15 +172,33 @@ class PersistentLoopCoordinator:
                 )
                 if capture_target:
                     capture.received(observed, texts)
+            except LoopContractError:
+                raise
             except (LoopStateError, PreconditionError, RelayUnavailable, RelayEffectUnknown, ValueError) as exc:
                 if capture_target:
                     capture.read_failed(exc)
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE") from None
             if observed.get("ok") is not True or observed.get("conversationKey") != key:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
+            return target, observed
+
+        def read(key, expected=None):
+            nonlocal nonmatching_observations
+            target, observed = read_exact(key, expected[0] if expected else None)
+            marker = replacement_observation(observed, target) if solo else None
+            if expected:
+                if not marker or any(marker[k] != expected[1][k] for k in ("submittedAt", "sha256", "observationId")):
+                    raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
             if solo and (proof := retained_first_submit(observed, key)):
-                if source := texts.get(proof["sha256"]):
+                source = texts.get(proof["sha256"])
+                if source and (not expected or (proof["sha256"], proof["submittedAt"]) ==
+                               (marker["sha256"], marker["submittedAt"])):
                     return target, source, proof["turnKey"]
+            if marker and not marker["turnKey"] and marker["sha256"] in texts:
+                waiting[key] = (target, marker)
+                return None
+            if expected:
+                return target, texts[marker["sha256"]], marker["turnKey"]
             source = texts.get(observed.get("latestUserSha256"))
             if source:
                 turn_key = observed.get("latestUserTurnKey")
@@ -197,11 +224,37 @@ class PersistentLoopCoordinator:
                     nonmatching_observations += 1
             return None
 
-        def read_candidates():
+        def read_candidates(pinned=None):
             # The native RCC host serves one pipe request at a time.
-            return [match for key in sorted(keys) if (match := read(key))]
+            return [match for key in sorted(keys) if (match := read(key, (pinned or {}).get(key)))]
 
         matches = await asyncio.to_thread(read_candidates)
+        if waiting:
+            if matches or rejections or len(waiting) != 1:
+                raise LoopContractError("LOOP_START_SOURCE_AMBIGUOUS")
+            key, expected = next(iter(waiting.items()))
+            clock = asyncio.get_running_loop()
+            deadline = clock.time() + _SOLO_REPLACEMENT_WAIT
+            while True:
+                await asyncio.sleep(min(_SOLO_REPLACEMENT_INTERVAL, max(0, deadline - clock.time())))
+                if clock.time() >= deadline:
+                    raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_TIMEOUT")
+                resolved = await asyncio.to_thread(read, key, expected)
+                if resolved:
+                    break
+            if clock.time() >= deadline:
+                raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_TIMEOUT")
+            # A different chat may have become eligible during the wait.
+            snapshot, keys = await self._start_roster()
+            if key not in keys:
+                raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
+            waiting.clear()
+            nonmatching_observations = 0
+            matches = await asyncio.to_thread(read_candidates, {key: expected})
+            if resolved not in matches:
+                raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
+            if waiting:
+                raise LoopContractError("LOOP_START_SOURCE_AMBIGUOUS")
         if len(matches) != 1 or rejections:
             reasons = {item["reason"] for item in rejections}
             if not matches and len(reasons) == 1:

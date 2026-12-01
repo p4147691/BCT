@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
@@ -59,6 +59,23 @@ CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthe
          "native_provisional_replaced", "native_provisional_duplicate", "native_provisional_wrong_text",
          "native_provisional_changed", "native_provisional_later_turn", "native_provisional_route_change",
          "native_provisional_no_alias", "native_provisional_extra_bubble")
+GAP_CASES = ("match", "duplicate", "other_text", "later_turn", "second_submit", "route_change", "terminal", "expired")
+
+
+async def render_replacement(page, button, case, key, text):
+    if case == "second_submit":
+        await button.click()
+    elif case == "route_change":
+        await page.evaluate("""id => {const saved=location.pathname; history.pushState(null,'','/c/'+id);
+            history.replaceState(null,'',saved);}""", str(uuid.uuid4()))
+    elif case == "expired":
+        await page.clock.set_fixed_time(int(time.time()*1000)+121000)
+    await page.evaluate("""([key,text,kind]) => {
+        const unit=keyed(key,text);
+        if(kind==='duplicate') keyed(key,text);
+        if(kind==='terminal') unit.dataset.talvtTurnState='complete';
+    }""", [key.replace(":0:", ":1:") if case == "later_turn" else key,
+           "Other source" if case == "other_text" else text, case])
 
 
 async def trace_retention(page, phase):
@@ -125,6 +142,7 @@ async def run_case(browser, name, *, verify_capture=True):
             await button.click()
         trace = [await trace_retention(page, "submit")]
         provisional = name.startswith("native_provisional")
+        gap = name.removeprefix("native_provisional_gap_") if name.startswith("native_provisional_gap_") else ""
         rendered = "BCT Control " + PROMPT
         await page.evaluate("""([text,attach]) => {window.original = bubble(); if(text) original.textContent=text;
             if(attach) main.append(original)}""", [rendered if provisional else None, name != "native_provisional_no_alias"])
@@ -158,7 +176,7 @@ async def run_case(browser, name, *, verify_capture=True):
             if name == "native_provisional_replaced":
                 await page.evaluate("""() => {const user = actual.querySelector('[data-user-message-bubble]');
                     user.replaceWith(user.cloneNode(true));}""")
-            if name != "native_provisional_unresolved":
+            if not gap and name != "native_provisional_unresolved":
                 await page.evaluate("""key => {actual.dataset.chatgptSearchUnitKey =
                     actual.firstElementChild.dataset.contentSearchUnitKey = key;}""", key)
             trace.append(await trace_retention(page, "final_key_observation"))
@@ -191,20 +209,39 @@ async def run_case(browser, name, *, verify_capture=True):
             feature = Mock()
             feature._read_target_state.return_value = (target["session_id"], [dict(conversationKey=conversation, tabId=2, windowId=3)])
             loop = asyncio.get_running_loop()
+            calls = []
+            async def observe(extra):
+                response = await page.evaluate("args => getLatestAssistantMessage(args)", extra)
+                calls.append(response["latestUserTextOccurrenceCount"])
+                if gap and len(calls) == 1:
+                    await render_replacement(page, button, gap, key, rendered)
+                return response
             def read(**request):
                 assert request["command"] == "read-latest-assistant"
                 assert request["extra"]["conversationKey"] == conversation
                 response = asyncio.run_coroutine_threadsafe(
-                    page.evaluate("args => getLatestAssistantMessage(args)", request["extra"]), loop).result(10)
+                    observe(request["extra"]), loop).result(10)
                 return dict(response, type="host:result", requestId=request["request_id"], tabId=2, windowId=3)
             feature.client.request.side_effect = read
             ops = SimpleNamespace(capabilities=("browser",), _features={"browser": feature})
             server = build_mcp(SimpleNamespace(store=store, operations=ops),
                                status_provider=lambda: {"monitor": snapshot(owner=conversation)}, compact_catalogue=True)
-            result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
-                instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
+            with patch("bct.persistent_loop_runtime._SOLO_REPLACEMENT_WAIT", 0.6), patch(
+                    "bct.persistent_loop_runtime._SOLO_REPLACEMENT_INTERVAL", 0.03):
+                result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
+                    instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
-            assert feature.client.request.call_count == 1 and receipt["rcc"]["latestUserTextOccurrenceCount"] == 0
+            if gap or name == "native_provisional_unresolved":
+                assert calls[0] == 0 and len(calls) > 1
+                assert receipt["prior_reads"][0]["rcc"]["firstSubmitObservation"] == "AWAITING_REPLACEMENT"
+                expected = "LOOP_START_SOURCE_REPLACEMENT_CHANGED" if gap else "LOOP_START_SOURCE_REPLACEMENT_TIMEOUT"
+                if gap == "match":
+                    expected = "PREPARED"
+                    assert result["source_user_turn_key"] == key and calls[-1] == 1
+                    assert receipt["submitted_hash_matches"] and receipt["rcc"]["firstSubmitObservation"] == "BOUND"
+                assert receipt["outcome"] == expected, (name, receipt)
+                return dict(case=name, trace=trace, **receipt)
+            assert calls == [0]
             expected = "PREPARED" if name in ("click", "enter", "chip_rendered", "native_click", "native_enter",
                                                "native_provisional_control", "native_provisional", "native_provisional_nested") else "LOOP_START_SOURCE_NOT_FOUND"
             assert receipt["outcome"] == expected, dict(case=name, trace=trace, **receipt)
@@ -235,7 +272,8 @@ async def main(options):
         browser = await playwright.chromium.launch(executable_path=options.chromium, args=[
             "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
         try:
-            rows = [await run_case(browser, name) for name in CASES]
+            cases = (*CASES, *("native_provisional_gap_" + suffix for suffix in GAP_CASES))
+            rows = [await run_case(browser, name) for name in cases]
             with options.receipts.open("x", encoding="utf-8") as stream:
                 json.dump(dict(chromium=browser.version, cases=rows), stream, indent=2)
             print(f"{len(rows)} isolated browser and prepare_solo checks passed.")
