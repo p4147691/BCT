@@ -163,7 +163,10 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
     async def test_connector_shape_can_prepare_and_start_solo(self):
         await self._exercise_chat_start(solo=True, connector=True)
 
-    async def _exercise_chat_start(self, *, solo, connector=False):
+    async def test_solo_first_submit_proof_survives_empty_prepare_and_first_watch(self):
+        await self._exercise_chat_start(solo=True, connector=True, retained=True)
+
+    async def _exercise_chat_start(self, *, solo, connector=False, retained=False):
         prompt = "Start this `task` in LOOP.\n\nCheck the first Watch."
         source = "BCT Control Start this task in LOOP.\n\n\nCheck the first Watch."
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +231,14 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             observed = {"ok": True, "conversationKey": MANAGER, "latestUserTurnKey": "turn-1",
                         "latestUserTextOccurrenceCount": 1,
                         "latestUserSha256": _rcc_submitted_text_sha256(source)}
+            at = int(time.time() * 1000)
+            if retained:
+                observed["latestUserTurnKey"] = MANAGER + ":0:user"
+            empty = {**observed, "latestUserTurnKey": "", "latestUserSha256": "", "latestUserTextOccurrenceCount": 0,
+                     "terminal": False, "observationState": "IN_PROGRESS", "completedLatestUserTurnKey": "",
+                     "observedAt": at, "tabId": 2, "windowId": 3, "firstSubmitSource": {
+                         "conversationKey": MANAGER, "turnKey": observed["latestUserTurnKey"],
+                         "sha256": observed["latestUserSha256"], "submittedAt": at - 300}}
             with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
                        return_value={**observed, "latestUserTextOccurrenceCount": 2}), patch.object(
                            PersistentLoopCoordinator, "configure_topology", autospec=True
@@ -236,7 +247,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rejected["reason"], "LOOP_SOLO_PREPARE_REQUIRED" if solo else "LOOP_START_SOURCE_NOT_UNIQUE")
                 topology.assert_not_awaited()
             with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
-                       return_value=observed), patch.object(
+                       return_value=empty if retained else observed), patch.object(
                            PersistentLoopCoordinator, "configure_topology", autospec=True,
                            side_effect=configure,
                        ) as topology:
@@ -247,6 +258,19 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                                          + prompt),
                 })).structured_content
                 if connector:
+                    if retained:
+                        for change in (
+                            {"latestUserTextOccurrenceCount": None}, {"latestUserTextOccurrenceCount": 2},
+                            {"latestUserTurnKey": "conflict"}, {"completedLatestUserTurnKey": "turn-1"},
+                            {"terminal": True}, {"observedAt": at + 120000},
+                            {"firstSubmitSource": {**empty["firstSubmitSource"], "conversationKey": SUPERVISOR}},
+                        ):
+                            with patch("bct.send_delayed_message.SendDelayedMessageService.latest",
+                                       return_value={**empty, **change}):
+                                denied = (await server.call_tool("bct_loop_recipe", {
+                                    "action": "prepare_solo", "work_id": arguments["work_id"], "instruction_text": prompt,
+                                })).structured_content
+                            self.assertEqual(denied["reason"], "LOOP_START_SOURCE_NOT_FOUND")
                     for evidence, reason in (
                         ({"latestUserTurnKey": ""}, "LOOP_START_SOURCE_TURN_KEY_UNAVAILABLE"),
                         ({"latestUserTextOccurrenceCount": None}, "LOOP_START_SOURCE_OCCURRENCE_UNAVAILABLE"),
@@ -309,7 +333,7 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 if connector:
                     self.assertEqual(started["objective"]["remaining_requirements"], ["result"])
                     self.assertEqual(started["objective"]["completion_conditions"]["result"]["planning_protocol"],
-                                     "evidence-v1")
+                                     "evidence-v2")
                     self.assertEqual(started["plan"]["plan_id"], "report")
                     self.assertEqual(started["plan"]["revision"], 1)
                     save = {"action": "save_plan", "loop_id": started["objective"]["loop_id"],
@@ -348,7 +372,11 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(bad["reason"], "LOOP_DECISION_INVALID")
                         self.assertEqual(bad["input_error"]["field"], field)
                         self.assertEqual(bad["effects"], "NONE")
-                    decision = {"result": "read input", "next_instruction": "write the report"}
+                    review = [{"source": "BCT Control Start this task in LOOP.", "state": "verified",
+                               "finding": "First plan saved", "requirements": ["result"]},
+                              {"source": "Check the first Watch.", "state": "pending",
+                               "finding": "Check Watch binding", "requirements": []}]
+                    decision = {"result": "read input", "next_instruction": "write the report", "request_review": review}
                     pending = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_continue", "turn_decision": decision,
                     })).structured_content
@@ -357,20 +385,36 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     service = SendDelayedMessageService(store=store, operations=fake, browser_feature=SimpleNamespace())
                     fake.service = service
                     service._activity_for = lambda _: {}
-                    current = {**observed, "responseTurnCount": 0, "generating": True}
+                    current = {**(empty if retained else observed), "responseTurnCount": 0, "generating": True}
+                    current.update(tabId=prepared["manager"]["tab_id"], windowId=prepared["manager"]["window_id"])
                     service.latest = lambda **_: current
                     fake.baselines[MANAGER] = current
                     runner = LoopTurnRunner(service, LoopTurns(store), lambda: {"monitor": monitor})
+                    if retained:
+                        binding = dict(task_id=started["turn"]["watch_id"], work_id=arguments["work_id"],
+                            principal_id="bct-mcp-local", assignment_epoch=1, instance_id=prepared["manager"]["instance_id"],
+                            conversation_key=MANAGER, manager_conversation_key=MANAGER,
+                            manager_instance_id=prepared["manager"]["instance_id"], execution_path="LOOP",
+                            watched_tab_id=current["tabId"], watched_window_id=current["windowId"],
+                            watched_session_id=prepared["manager"]["session_id"],
+                            registration_receipt=started["turn"]["watch_operation_id"])
+                        for change in ({"latestUserTurnKey": "another-key"}, {"latestUserTextOccurrenceCount": 2}):
+                            with self.assertRaisesRegex(ValueError, "LOOP_PREPARED_SOURCE_CHANGED"):
+                                service.ledger.prearm_task(**binding, baseline={**current, **observed, **change})
+                        with self.assertRaisesRegex(ValueError, "DELAYED_SOURCE_USER_PROOF_REQUIRED"):
+                            service.ledger.prearm_task(**binding, baseline={**current, "tabId": current["tabId"] + 1})
                     self.assertEqual(runner.register_initial_watch(lid, prepared["manager"]), "WATCHING")
                     no_pass = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_complete",
-                        "turn_decision": {"result": "claimed", "condition_evidence": {"result": "said so"}},
+                        "turn_decision": {"result": "claimed", "condition_evidence": {"result": "said so"},
+                            "request_review": [{**entry, "state": "verified", "requirements": ["result"]} for entry in review]},
                     })).structured_content
                     self.assertEqual(no_pass["reason"], "LOOP_SOLO_FRESH_PASS_REQUIRED")
                     stored = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_continue", "turn_decision": decision,
                     })).structured_content
                     self.assertEqual(stored["turn"]["decision"]["route"], "continue")
+                    self.assertEqual(stored["turn"]["decision"]["request_review"], review)
                     self.assertEqual(stored["turn"]["decision"]["plan"], {"plan_id": "report", "revision": 1})
                     self.assertIsNone(stored["turn"]["send_operation_id"])
                     def observe(turn, user_key, text):
@@ -411,9 +455,26 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.evidence["status"], "PASS", result)
                     store.finish_operation(operation_id="test-result", outcome=result.outcome,
                         evidence=result.evidence, error=None, release_claims=True)
+                    verified = [{**entry, "state": "verified", "requirements": ["result"],
+                                 "finding": "Watch bound, output passed the specified test"} for entry in review]
+                    final = {"result": "Summary verified", "condition_evidence": {"result": "summary.txt"},
+                             "operation_refs": ["test-result"]}
+                    for extra, reason in [
+                        ({}, "LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED"),
+                        ({"request_review": verified[:1]}, "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE"),
+                        ({"request_review": [{**verified[0], "source": source}]}, "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE"),
+                        ({"request_review": review}, "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN"),
+                        ({"request_review": [verified[0], {**verified[1], "state": "unverified"}]},
+                         "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN"),
+                    ]:
+                        rejected = (await server.call_tool("bct_loop_recipe", {
+                            **args2, "action": "decide_complete", "turn_decision": {**final, **extra},
+                        })).structured_content
+                        self.assertEqual(rejected["reason"], reason)
                     accepted = (await server.call_tool("bct_loop_recipe", {
-                        **args2, "action": "decide_complete", "turn_decision": {"result": "Summary verified",
-                            "condition_evidence": {"result": "summary.txt"}, "operation_refs": ["test-result"]},
+                        **args2, "action": "decide_complete", "turn_decision": {**final, "request_review": [
+                            {"prior_index": i, **{k: v for k, v in item.items() if k != "source"}}
+                            for i, item in enumerate(verified, 1)]},
                     })).structured_content
                     self.assertEqual(accepted["turn"]["decision"]["route"], "complete", accepted)
                     observe(2, "user-2", outgoing)

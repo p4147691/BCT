@@ -1,0 +1,161 @@
+"""Offline Chromium -> candidate RCC -> public prepare_solo. Requires local Playwright."""
+import argparse
+import asyncio
+import json
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+from playwright.async_api import async_playwright
+from bct.core.models import Work
+from bct.core.store import Store
+from bct.mcp_server import build_mcp
+from test_loop_self_dispatch import snapshot
+
+EXT = ROOT / "modules/rcc/extension"
+ORIGIN = "https://chatgpt.com/"
+PROMPT = "Check the alternate input."
+HTML = """<!doctype html><meta charset="utf-8"><button aria-label="Temporary chat"></button>
+<main></main><form onsubmit="return false">
+<div role="textbox" contenteditable="true"><span contenteditable="false">BCT Control</span> Check the alternate input.</div>
+<button type="button" data-testid="send-button">Send</button></form>"""
+FIXTURE = """
+window.chrome = {runtime: {id: 'fixture', onMessage: {addListener: f => window.receive = f}}};
+window.read = key => new Promise(resolve => receive({type:'relay:readLatestAssistant',conversationKey:key},
+  {id:'fixture'}, resolve));
+const main = document.querySelector('main');
+function bubble() {
+  const el = document.createElement('span');
+  el.dataset.userMessageBubble = 'true';
+  el.textContent = 'Check the alternate input.';
+  return el;
+}
+function keyed(key, text) {
+  const outer = document.createElement('div'), inner = document.createElement('div'), user = bubble();
+  outer.dataset.chatgptSearchUnitKey = inner.dataset.contentSearchUnitKey = key;
+  if (text) user.textContent = text;
+  inner.append(user); outer.append(inner); main.append(outer);
+  return outer;
+}
+"""
+CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthetic_event",
+         "wrong_text", "duplicate_keyed", "another_turn", "second_send", "route_change",
+         "expired", "terminal", "no_bound_key", "ephemeral_duplicate", "wrong_instruction", "unknown_surface")
+
+
+async def run_case(browser, name):
+    conversation, user, temporary = [str(uuid.uuid4()) for _ in range(3)]
+    key = user + ":0:user"
+    context = await browser.new_context(service_workers="block")
+    async def route(request):
+        if request.request.url == ORIGIN and request.request.resource_type == "document":
+            await request.fulfill(content_type="text/html", body=HTML)
+        else:
+            await request.abort()
+    await context.route("**/*", route)
+    try:
+        page = await context.new_page()
+        await page.goto(ORIGIN)
+        await page.add_script_tag(content=FIXTURE)
+        for script in ("relay_core.js", "content/conversation_dom.js", "content/simple_relay_executor.js",
+                       "content/content_router.js"):
+            await page.add_script_tag(path=EXT / script)
+        await page.evaluate("installFirstSubmitObserver()")
+        editor = page.get_by_role("textbox")
+        button = page.get_by_test_id("send-button")
+        if name == "unknown_surface":
+            await page.get_by_label("Temporary chat").evaluate("el => el.remove()")
+        if name == "wrong_chip":
+            await editor.locator("span").evaluate("el => el.textContent = 'Other App'")
+        if name == "typed_label":
+            await editor.locator("span").evaluate("el => el.replaceWith(el.textContent)")
+        if name == "synthetic_event":
+            await button.evaluate("el => el.click()")
+        elif name == "enter":
+            await editor.press("Enter")
+        else:
+            await button.click()
+        await page.evaluate("window.original = bubble(); main.append(original)")
+        await page.evaluate("id => history.replaceState(null, '', '/c/local-chatgpt%3A'+id)", temporary)
+        text = {"chip_rendered": "BCT Control " + PROMPT, "wrong_text": "A different source."}.get(name)
+        await page.evaluate("([key,text]) => {window.actual = keyed(key,text); original.hidden = true}", [key, text])
+        if name == "no_bound_key":
+            await page.evaluate("actual.remove()")
+        await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
+        if name == "duplicate_keyed":
+            await page.evaluate("key => keyed(key)", key)
+        if name == "another_turn":
+            await page.evaluate("key => keyed(key)", str(uuid.uuid4()) + ":0:user")
+        if name == "ephemeral_duplicate":
+            await page.evaluate("key => keyed(key).remove()", key)
+        if name == "second_send":
+            await button.click()
+        if name == "route_change":
+            await page.evaluate("id => history.pushState(null, '', '/c/'+id)", str(uuid.uuid4()))
+            await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
+        if name == "expired":
+            await page.clock.set_fixed_time(int(time.time() * 1000) + 121000)
+        if name == "terminal":
+            await page.evaluate("actual.dataset.talvtTurnState = 'complete'")
+        await page.evaluate("main.replaceChildren()")
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "state.sqlite")
+            work_id = "first-submit-check"
+            store.create_work(Work(work_id, "fixture", (directory,), frozenset({"browser"}), "bct-mcp-local"))
+            capture = Path(directory) / "solo-prepare-capture"
+            capture.mkdir()
+            target = dict(instance_id="a"*32, session_id="b"*32, tab_id=2, window_id=3)
+            (capture / "target.json").write_text(json.dumps(dict(**target, expires_at_unix=int(time.time())+600)))
+            feature = Mock()
+            feature._read_target_state.return_value = (target["session_id"], [dict(conversationKey=conversation, tabId=2, windowId=3)])
+            loop = asyncio.get_running_loop()
+            def read(**request):
+                assert request["command"] == "read-latest-assistant"
+                assert request["extra"]["conversationKey"] == conversation
+                response = asyncio.run_coroutine_threadsafe(page.evaluate("id => read(id)", conversation), loop).result(10)
+                return dict(response, type="host:result", requestId=request["request_id"], tabId=2, windowId=3)
+            feature.client.request.side_effect = read
+            ops = SimpleNamespace(capabilities=("browser",), _features={"browser": feature})
+            server = build_mcp(SimpleNamespace(store=store, operations=ops),
+                               status_provider=lambda: {"monitor": snapshot(owner=conversation)}, compact_catalogue=True)
+            result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
+                instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
+            receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
+            assert feature.client.request.call_count == 1 and receipt["rcc"]["latestUserTextOccurrenceCount"] == 0
+            expected = "PREPARED" if name in ("click", "enter", "chip_rendered") else "LOOP_START_SOURCE_NOT_FOUND"
+            assert receipt["outcome"] == expected, (name, receipt)
+            if expected == "PREPARED":
+                assert result["source_user_turn_key"] == key and receipt["first_submit_hash_matches"] is True
+            elif name == "wrong_instruction":
+                assert receipt["first_submit_hash_matches"] is False
+            else:
+                assert "firstSubmitSource" not in receipt["rcc"]
+            return dict(case=name, **receipt)
+    finally:
+        await context.close()
+
+
+async def main(options):
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(executable_path=options.chromium, args=[
+            "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
+        try:
+            rows = [await run_case(browser, name) for name in CASES]
+            with options.receipts.open("x", encoding="utf-8") as stream:
+                json.dump(dict(chromium=browser.version, cases=rows), stream, indent=2)
+            print(f"{len(rows)} isolated browser and prepare_solo checks passed.")
+        finally:
+            await browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chromium", required=True)
+    parser.add_argument("--receipts", type=Path, required=True)
+    asyncio.run(main(parser.parse_args()))

@@ -415,8 +415,10 @@ if (message.type === 'relay:readLatestAssistant') {
       && turnCompletionState(latestTurn) === 'complete'
       && !generating && composerReady && !turnGenerationInterrupted(latestTurn)
       && !turnIsGenerating(latestTurn) && !connectionProblem().disconnected);
+    const firstSubmitSource = !terminal && !latestUserUnit && typeof retainedFirstSubmitSource === 'function'
+      ? await retainedFirstSubmitSource(actualConversationKey) : null;
     return {
-      ok: true, conversationKey: actualConversationKey,
+      ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
       observationState: node ? (terminal ? 'TERMINAL' : 'IN_PROGRESS') : 'EMPTY',
       generating, terminal, inputReady: terminal && composerReady, responseTurnKey,
       latestUserTurnKey, latestUserSha256, latestUserTextOccurrenceCount,

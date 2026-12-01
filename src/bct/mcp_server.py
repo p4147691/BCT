@@ -752,6 +752,8 @@ def build_mcp(
             "completion_conditions when using plan.completion_conditions. Include plan.initial_plan. "
             "For solo continuation call decide_continue with turn_decision.result, next_instruction and operation_refs. "
             "For completion call decide_complete with turn_decision.result, condition_evidence and exact PASS operation_refs. "
+            "For a new solo Loop, each decision needs turn_decision.request_review covering the original "
+            "request in order with source, state, finding and requirements. Read status.planning_guidance. "
             "Both calls need loop_id, turn and conversation_key. Ordinary decide uses turn_decision.route, not action. "
             "Confirm status is WATCHING and a saved plan exists for the current turn before performing work. "
             "LOOP — the official BCT single persistent Loop Recipe. Start saves the original "

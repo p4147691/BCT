@@ -4,4 +4,5 @@ if ([executeSimpleRelayV0, readSimpleRelayV0Reply, executeOrchestrationContent,
   readNewChatBootstrapStatus, reportGenerationSignal].some((item) => typeof item !== 'function'))
   throw new Error('RCC_CONTENT_ASSEMBLY_INCOMPLETE');
 
+installFirstSubmitObserver();
 setTimeout(() => { recoverOrchestrationContent().catch(() => {}); }, 0);

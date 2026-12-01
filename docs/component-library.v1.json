@@ -987,6 +987,10 @@
           "symbol": "SoloSourceCapture (operator-selected prepare_solo observation)"
         },
         {
+          "path": "modules/rcc/extension/content/conversation_dom.js",
+          "symbol": "retainedFirstSubmitSource (same-document first submit from the general Chat composer)"
+        },
+        {
           "path": "src/bct/persistent_loop_recovery.py",
           "symbol": "PersistentLoopRecovery"
         },
@@ -995,7 +999,7 @@
           "symbol": "bct_loop_recipe (official LOOP public adapter)"
         }
       ],
-      "contract": "LOOP saves the original user instruction, direction, and completion conditions. The Watch binds to the exact RCC turn before dispatch. Source diagnostics distinguish absent turn keys or counts from duplicate user turns. In the connector-compatible solo entry the Manager is the only node. An initial roadmap can be stored atomically with the solo objective before Watch registration. Stages cover original requirements, prerequisite receipts permit ordered work, and the same plan ID carries result-based revisions. Solo decision actions supply an explicit continuation or completion route. Invalid input identifies the field and expected shape. Completion checks each original requirement and its pinned executed test receipt. Supervised and legacy plans remain readable and retain their existing completion rules.",
+      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read. Its attached proof and the raw count remain independently inspectable. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
       "effects": [
         "durable-loop-run-and-continuation",
         "missing-supervisor-bootstrap",

@@ -19,10 +19,10 @@ from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
-from bct.loop_source_capture import SoloSourceCapture
+from bct.loop_source_capture import SoloSourceCapture, entry_run_suffix, retained_first_submit
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
-from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, LoopTurnRunner, LoopTurns
+from bct.loop_turns import EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL, LoopTurnRunner, LoopTurns
 from bct.send_delayed_message import SendDelayedMessageService, _rcc_submitted_text_sha256
 
 
@@ -113,7 +113,7 @@ class PersistentLoopCoordinator:
         return {"manager": manager, "supervisor": supervisor,
                 "effects": "NONE_READ_ONLY"}
 
-    async def resolve_start_manager(self, instruction: str, *, capture=None) -> tuple[dict, str, str]:
+    async def resolve_start_manager(self, instruction: str, *, capture=None, solo=False) -> tuple[dict, str, str]:
         """Bind one live RCC user turn by exact text, independent of tab focus."""
         from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
         from bct.status_views import status_view
@@ -168,6 +168,9 @@ class PersistentLoopCoordinator:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE") from None
             if observed.get("ok") is not True or observed.get("conversationKey") != key:
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE")
+            if solo and (proof := retained_first_submit(observed, key)):
+                if source := texts.get(proof["sha256"]):
+                    return target, source, proof["turnKey"]
             source = texts.get(observed.get("latestUserSha256"))
             if source:
                 turn_key = observed.get("latestUserTurnKey")
@@ -215,7 +218,7 @@ class PersistentLoopCoordinator:
             raise LoopContractError("LOOP_PREPARE_INSTRUCTION_REQUIRED")
         capture = SoloSourceCapture.armed(self.runtime.bct.store.path, work_id) if capture_source else None
         try:
-            manager, source, turn_key = await self.resolve_start_manager(instruction.strip(), capture=capture)
+            manager, source, turn_key = await self.resolve_start_manager(instruction.strip(), capture=capture, solo=solo)
         except LoopContractError as exc:
             if capture:
                 exc.source_capture = capture.finish(str(exc))
@@ -263,14 +266,18 @@ class PersistentLoopCoordinator:
         if len(source) > 12000:
             raise LoopContractError("LOOP_CONTEXT_TOO_LONG")
         manager_key = manager["conversation_key"]
-        suffix = hashlib.sha256(json.dumps(
-            [work_id, manager_key, turn_key, _rcc_submitted_text_sha256(source)]
-        ).encode()).hexdigest()[:32]
+        suffix = entry_run_suffix(work_id, manager_key, turn_key, _rcc_submitted_text_sha256(source))
         loop_id, task_id, project_id = (f"loop-{kind}-{suffix}" for kind in ("run", "task", "project"))
         turns = LoopTurns(self.runtime.bct.store)
         saved = await asyncio.to_thread(self.commands.status, loop_id=loop_id)
         if saved.get("context"):
             supervisor_key = saved["context"]["supervisor_conversation_key"]
+            if solo and all(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
+                            for c in conditions.values()):
+                existing = turns.status(loop_id)["objective"]["completion_conditions"]
+                if existing and all(isinstance(c, dict) and c.get("planning_protocol") == EVIDENCE_PLAN_PROTOCOL
+                                    for c in existing.values()):
+                    conditions = {k: {**c, "planning_protocol": EVIDENCE_PLAN_PROTOCOL} for k, c in conditions.items()}
         elif solo:
             supervisor_key = ""
         else:
@@ -869,7 +876,7 @@ def _solo_conditions(plan, top_level):
                     valid = valid and all(part.isidentifier() for part in value.strip().split("."))
             if not valid:
                 raise LoopInputError(reason, f"{path}.{name}", expected, value)
-    return {key: {**condition, "planning_protocol": EVIDENCE_PLAN_PROTOCOL}
+    return {key: {**condition, "planning_protocol": REQUEST_REVIEW_PROTOCOL}
             for key, condition in nested.items()}
 
 
@@ -969,10 +976,14 @@ async def persistent_loop_command(
                              "Each stage needs id, depends_on, goal, work, deliverable, acceptance and requirements. "
                              "Omit manager, supervisor and topology IDs. Before work, confirm WATCHING and a saved plan for this turn. "
                              "If the plan was omitted, save_plan with top-level plan_id, expected_revision=0, turn and conversation_key.",
-                    "planner": EVIDENCE_PLAN_PROTOCOL,
+                    "planner": REQUEST_REVIEW_PROTOCOL,
                     "continue": {"action": "decide_continue", "turn_decision": {
+                        "request_review": [{"source": "Exact original excerpt", "state": "pending",
+                                            "finding": "Alternate input still needs checking", "requirements": ["requirement-id"]}],
                         "result": "Observed result", "next_instruction": "Next work", "operation_refs": ["receipt-id"]}},
                     "complete": {"action": "decide_complete", "turn_decision": {
+                        "request_review": [{"source": "Exact original excerpt", "state": "verified",
+                                            "finding": "Output verified by the specified test", "requirements": ["requirement-id"]}],
                         "result": "Verified result", "condition_evidence": {"requirement-id": "Result evidence"},
                         "operation_refs": ["passing-test-receipt"]}},
                 },
@@ -1114,6 +1125,9 @@ async def persistent_loop_command(
             result["input_error"] = exc.input_error
         if action in {"start", "save_plan", "decide", "decide_continue", "decide_complete"}:
             guidance = {
+                "LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED": "Read status.planning_guidance and supply turn_decision.request_review for the original instruction.",
+                "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE": "Use ordered excerpts covering all of objective.instruction_text and map every condition before completion.",
+                "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN": "Save continue, wait or blocked with the outstanding check and next_instruction.",
                 "LOOP_INITIAL_PLAN_ID_REQUIRED": "Set plan.initial_plan.plan_id to a short ASCII identifier.",
                 "LOOP_INITIAL_PLAN_MUST_PRECEDE_WORK": "Omit revision and stage_evidence from the initial plan.",
                 "LOOP_PLAN_STAGES_REQUIRED": "Put a nonempty stages list in the plan.",

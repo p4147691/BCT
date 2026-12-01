@@ -20,6 +20,29 @@ def _identifier(value, pattern):
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
+def entry_run_suffix(work_id, conversation_key, turn_key, source_sha):
+    payload = json.dumps([work_id, conversation_key, turn_key, source_sha])
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
+def retained_first_submit(response, conversation_key):
+    """Supplement an explicitly empty, current DOM read. Never override conflicting evidence."""
+    proof = response.get("firstSubmitSource")
+    now = response.get("observedAt")
+    if (not isinstance(proof, dict) or response.get("ok") is not True
+            or response.get("conversationKey") != conversation_key or proof.get("conversationKey") != conversation_key
+            or response.get("terminal") is not False or response.get("observationState") not in {"IN_PROGRESS", "EMPTY"}
+            or response.get("latestUserTurnKey") != "" or response.get("latestUserSha256") != ""
+            or response.get("completedLatestUserTurnKey") != ""
+            or type(response.get("latestUserTextOccurrenceCount")) is not int or response["latestUserTextOccurrenceCount"] != 0
+            or not _identifier(proof.get("turnKey"), rf"{_UUID}:0:user")
+            or not _identifier(proof.get("sha256"), r"[a-f0-9]{64}")
+            or type(now) is not int or type(proof.get("submittedAt")) is not int
+            or not 0 <= now - proof["submittedAt"] < 120000):
+        return None
+    return {key: proof[key] for key in ("conversationKey", "turnKey", "sha256", "submittedAt")}
+
+
 class SoloSourceCapture:
     @classmethod
     def armed(cls, state_path, work_id):
@@ -107,6 +130,10 @@ class SoloSourceCapture:
             else:
                 invalid.append("error")
         self.record.update(rcc=values, invalid_fields=invalid, submitted_sha256=sorted(submitted_hashes))
+        proof = retained_first_submit(response, self.record.get("conversation_key"))
+        if proof:
+            self.record["rcc"]["firstSubmitSource"] = proof
+            self.record["first_submit_hash_matches"] = proof["sha256"] in submitted_hashes
         observed = values.get("latestUserSha256")
         if observed:
             self.record["submitted_hash_matches"] = observed in submitted_hashes

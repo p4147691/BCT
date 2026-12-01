@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
+from .loop_source_capture import entry_run_suffix, retained_first_submit
 from .continuation_primitives import (
     ActionRequest, Alarm, ContinuationContext, ContinuationDecision,
     ContinuationRoute, branch_for_decision, response_ready_alarm,
@@ -480,6 +481,18 @@ class DurableWatchLedger:
                 context["baseline_user_sha"] = str(baseline.get("latestUserSha256") or "")
         else:
             # Manually submitted task: anchor the currently observed user turn.
+            proof = retained_first_submit(baseline, conversation_key) if execution_path == "LOOP" else None
+            if proof:
+                suffix = entry_run_suffix(work_id, conversation_key, proof["turnKey"], proof["sha256"])
+                with self.store._readonly() as db:
+                    bound = db.execute("""SELECT 1 FROM loop_recipe_solo s JOIN loop_recipe_turns t USING(loop_id)
+                        WHERE s.loop_id=? AND t.turn=1 AND t.watch_id=? AND t.watch_operation_id=?
+                        AND t.conversation_key=? AND t.state='PREPARING' AND t.send_operation_id IS NULL""",
+                        ("loop-run-" + suffix, task_id, registration_receipt, conversation_key)).fetchone()
+                if (bound and watched_session_id and baseline.get("tabId") == watched_tab_id
+                        and baseline.get("windowId") == watched_window_id):
+                    context.update(source_user_turn_key=proof["turnKey"], source_user_sha256=proof["sha256"],
+                                   first_submit_at=proof["submittedAt"])
             if (not context["source_user_turn_key"]
                     or not re.fullmatch(r"[0-9a-f]{64}", context["source_user_sha256"])
                     or (context["source_user_turn_key"].startswith("fallback-turn-")
@@ -489,7 +502,8 @@ class DurableWatchLedger:
         rebound_from_not_applied = ""
         with self.store.transaction() as db:
             if execution_path == "LOOP":
-                bound = db.execute("""SELECT 1 FROM loop_recipe_turns t
+                bound = db.execute("""SELECT t.loop_id,t.turn,EXISTS(SELECT 1 FROM loop_recipe_solo s
+                    WHERE s.loop_id=t.loop_id) AS solo FROM loop_recipe_turns t
                     JOIN loop_recipe_objectives o USING(loop_id)
                     JOIN loop_recipe_v2_runs r USING(loop_id)
                     WHERE t.watch_id=? AND t.watch_operation_id=? AND t.conversation_key=?
@@ -500,6 +514,14 @@ class DurableWatchLedger:
                                     assignment_epoch)).fetchone()
                 if bound is None:
                     raise ValueError("LOOP_WATCH_NOT_RESERVED")
+                if (bound["solo"] and bound["turn"] == 1 and not planned
+                        and re.fullmatch(r"loop-run-[a-f0-9]{32}", bound["loop_id"])):
+                    expected = entry_run_suffix(work_id, conversation_key, context["source_user_turn_key"],
+                                                context["source_user_sha256"])
+                    if (bound["loop_id"] != "loop-run-" + expected or
+                            ("first_submit_at" not in context and (type(baseline.get("latestUserTextOccurrenceCount")) is not int
+                             or baseline["latestUserTextOccurrenceCount"] != 1))):
+                        raise ValueError("LOOP_PREPARED_SOURCE_CHANGED")
             if exclusive_conversation_watch:
                 overlapping = db.execute(
                     "SELECT task_id,generation FROM delayed_send_watches "
@@ -1879,8 +1901,9 @@ class SendDelayedMessageService:
                 raise ValueError("DELAYED_PLANNED_SEND_OPERATION_FOREIGN") from exc
             else:
                 raise ValueError("DELAYED_PLANNED_SEND_OPERATION_ALREADY_EXISTS")
-        observed = self.latest(instance_id=instance_id,
-                               conversation_key=conversation_key)
+        attachment = (watched_session_id, watched_tab_id, watched_window_id)
+        observed = self.latest(instance_id=instance_id, conversation_key=conversation_key,
+                               **({"expected_attachment": attachment} if execution_path == "LOOP" and all(attachment) else {}))
         if observed.get("ok") is not True:
             raise ValueError("DELAYED_OBSERVATION_UNAVAILABLE")
         return self.ledger.prearm_task(
@@ -1937,7 +1960,7 @@ class SendDelayedMessageService:
             return reject("SOURCE_KEY_OR_SHA_MISSING")
         if (observed.get("latestUserTextOccurrenceCount") != 1
                 or observed.get("responseSourceUserTextOccurrenceCount") != 1
-                ) and (planned_source or source_key.startswith("fallback-turn-")):
+                ) and (planned_source or "first_submit_at" in ctx or source_key.startswith("fallback-turn-")):
             return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         observed_source_key = str(observed.get("responseSourceUserTurnKey") or "")
         observed_latest_key = str(observed.get("latestUserTurnKey") or "")

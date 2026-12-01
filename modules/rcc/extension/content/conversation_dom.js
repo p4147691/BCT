@@ -739,3 +739,153 @@ function isSendReady() {
 
 
 }
+
+// Only a trusted first submit with the BCT Control chip can arm this
+// document-local observation. Never use it as an assistant-response receipt.
+let firstSubmit = null;
+let firstSubmitAttempted = false;
+const firstSubmitUuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+const firstSubmitKey = new RegExp('^' + firstSubmitUuid + ':0:user$');
+const firstSubmitRoute = new RegExp('^/c/(' + firstSubmitUuid + ')/?$');
+const firstSubmitTemporary = new RegExp('^/c/local-chatgpt(?:%3a|:)(' + firstSubmitUuid + ')/?$', 'i');
+const submitUserSelector = '[data-user-message-bubble="true"],[data-message-author-role="user"],'
+  + '[data-chatgpt-search-unit-key$=":user"],[data-content-search-unit-key$=":user"]';
+const submitLifecycleSelector = submitUserSelector + ',[data-talvt-turn-state],button';
+
+function forgetFirstSubmit() {
+  if (!firstSubmit) return;
+  firstSubmit.observer.disconnect();
+  clearTimeout(firstSubmit.timer);
+  firstSubmit = null;
+}
+
+function sampleFirstSubmit() {
+  const record = firstSubmit;
+  if (!record) return;
+  const path = location.pathname;
+  const key = firstSubmitRoute.exec(path)?.[1] || '';
+  const temporary = firstSubmitTemporary.exec(path)?.[1] || '';
+  if (Date.now() >= record.expires || (record.key && key !== record.key)
+      || (!key && !temporary && (path !== '/' || record.temporary))
+      || (temporary && record.temporary && record.temporary !== temporary)
+      || document.querySelector('[data-talvt-turn-state="complete"],[data-talvt-turn-state="interrupted"],[data-talvt-turn-state="error"],[data-talvt-turn-state="failed"],[data-talvt-turn-state="cancelled"],[data-talvt-turn-state="canceled"]')
+      || (!isGenerating() && hasCompletionAction())) return forgetFirstSubmit();
+  if (key) record.key = key;
+  if (temporary) record.temporary = temporary;
+  if (record.pending.size > 24) return forgetFirstSubmit();
+  const users = getMessageUnits('user');
+  const keyed = users.filter(unit => messageUnitIdentity(unit));
+  const bare = users.filter(unit => !messageUnitIdentity(unit));
+  if (keyed.length > 1 || bare.length > 1) return forgetFirstSubmit();
+  if (bare.length) {
+    // Recognize only the original optimistic node seen before the keyed turn.
+    if (record.alias?.deref() !== bare[0]) {
+      if (record.alias || record.turn || keyed.length || key) return forgetFirstSubmit();
+      record.alias = new WeakRef(bare[0]);
+    }
+  }
+  const turn = keyed.length ? messageUnitIdentity(keyed[0]) : '';
+  if (turn && (!firstSubmitKey.test(turn) || (record.turn && record.turn !== turn))) {
+    return forgetFirstSubmit();
+  }
+  if (turn) record.turn = turn;
+  for (const unit of users) {
+    record.seen.add(unit);
+    unit.querySelectorAll(submitUserSelector).forEach(child => record.seen.add(child));
+    const value = messageUnitText(unit, 'user');
+    if (!value || value.length > 12020) return forgetFirstSubmit();
+    const semantic = unit === keyed[0];
+    const bound = !!(key && semantic);
+    const check = Promise.all([record.draftHashes, newChatTextSha256(value)]).then(([draft, sha]) => {
+      if (record !== firstSubmit) return;
+      if (!draft.includes(sha) || (semantic && record.sha && record.sha !== sha)) {
+        forgetFirstSubmit();
+      } else if (semantic) {
+        record.sha = sha;
+        if (bound) record.bound = true;
+      }
+    }).catch(() => { if (record === firstSubmit) forgetFirstSubmit(); });
+    record.pending.add(check);
+    check.finally(() => record.pending.delete(check));
+  }
+}
+
+function firstSubmitMutations(changes) {
+  const record = firstSubmit;
+  if (!record) return;
+  let relevant = false;
+  for (const change of changes) {
+    if (change.type === 'attributes' || change.target.parentElement?.closest(submitUserSelector)
+        || change.target.closest?.(submitUserSelector)) relevant = true;
+    for (const node of change.removedNodes) {
+      if (!(node instanceof Element)) continue;
+      // A turn inserted and removed in the same microtask was never validated.
+      const users = [...node.querySelectorAll(submitUserSelector)];
+      if (node.matches(submitUserSelector)) users.push(node);
+      if (users.some(unit => !record.seen.has(unit))) return forgetFirstSubmit();
+      if (users.length || node.matches('button,[data-talvt-turn-state]')) relevant = true;
+    }
+    for (const node of change.addedNodes) {
+      if (node instanceof Element && (node.matches(submitLifecycleSelector) || node.querySelector(submitLifecycleSelector))) {
+        relevant = true;
+      }
+    }
+  }
+  if (relevant) sampleFirstSubmit();
+}
+
+async function retainedFirstSubmitSource(key) {
+  const record = firstSubmit;
+  if (!record) return null;
+  sampleFirstSubmit();
+  while (record === firstSubmit && record.pending.size) await Promise.all([...record.pending]);
+  if (record !== firstSubmit || !record.bound || record.key !== key
+      || currentConversationKey() !== key || Date.now() >= record.expires) return null;
+  return {conversationKey: key, turnKey: record.turn, sha256: record.sha, submittedAt: record.at};
+}
+
+function observeFirstSubmitEvent(event) {
+  if (!event.isTrusted || !(event.target instanceof Element)) return;
+  if (event.type === 'click') {
+    if (!event.target.closest('button[data-testid="send-button"]')) return;
+  } else if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
+      || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
+      || !event.target.closest('[contenteditable="true"],textarea')) return;
+  if (firstSubmit) return forgetFirstSubmit();
+  if (firstSubmitAttempted || location.pathname !== '/' || getMessageUnits('user').length || getAssistantNodes().length) return;
+  const editors = [...document.querySelectorAll('[contenteditable="true"]')].filter(isUsableEditor);
+  if (editors.length !== 1) return;
+  const editor = editors[0];
+  if (!editor.matches('#prompt-textarea,[role="textbox"],[data-virtualkeyboard="true"]')) return;
+  const form = editor.closest('form');
+  if (event.type === 'keydown' ? !editor.contains(event.target) : form && !form.contains(event.target)) return;
+  const clone = editor.cloneNode(true);
+  const chips = clone.querySelectorAll('[contenteditable="false"]');
+  if (chips.length !== 1 || chips[0].textContent.trim() !== 'BCT Control') return;
+  if (classifyNewChatSurface().kind !== 'GENERAL_CHAT') return;
+  chips[0].remove();
+  const draft = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
+  if (!draft || draft.length > 12000) return;
+  const at = Date.now();
+  firstSubmitAttempted = true;
+  const observer = new MutationObserver(firstSubmitMutations);
+  firstSubmit = {at, expires: at + 120000, observer, timer: setTimeout(forgetFirstSubmit, 120000),
+    pending: new Set(), seen: new WeakSet(), draftHashes: Promise.all([draft, 'BCT Control ' + draft].map(newChatTextSha256))};
+  observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true,
+    attributes: true, attributeFilter: ['data-chatgpt-search-unit-key', 'data-content-search-unit-key',
+      'data-user-message-bubble', 'data-message-author-role', 'data-talvt-turn-state', 'data-testid']});
+}
+
+function installFirstSubmitObserver() {
+  document.addEventListener('click', observeFirstSubmitEvent, true);
+  document.addEventListener('keydown', observeFirstSubmitEvent, true);
+  window.addEventListener('pagehide', forgetFirstSubmit);
+  window.navigation?.addEventListener('currententrychange', event => {
+    if (location.pathname === '/' && event.from?.url && new URL(event.from.url).pathname !== '/') {
+      forgetFirstSubmit();
+      firstSubmitAttempted = false;
+    } else {
+      sampleFirstSubmit();
+    }
+  });
+}

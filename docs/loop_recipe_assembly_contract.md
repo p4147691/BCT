@@ -120,6 +120,29 @@ supplies the route. Existing `decide` callers include `turn_decision.route`.
 Invalid start conditions and decision fields report `input_error.field`,
 `expected` and `received_type` without echoing submitted values.
 
+New solo starts use `evidence-v2`. At intake compare the full original instruction
+with the completion conditions. At each wake review the prior decision, its next
+instruction, the current plan and the receipts. Each decision carries
+`request_review` entries covering the original text in order. For each separate
+request record its exact `source`, its `state` (verified, pending or unverified),
+a concrete `finding` and the matching condition IDs in `requirements`. Use an
+empty list for an unplanned gap. Later turns can cite a previous entry by
+one-based `prior_index`. Keep outstanding items individually reviewable when
+the plan changes. Continue with the next action, wait for a named external
+result, or block when the remaining step requires intervention. Completion
+requires full reviewed coverage and fresh passing receipts for the conditions.
+The manager judges whether the evidence actually satisfies the request.
+
+For a first native submit with the BCT Control composer chip, RCC can retain
+the observed first semantic user key, SHA and submit time in the same document
+for up to two minutes. It checks the rendered text against the selected draft
+and confirms the keyed unit on the durable conversation URL. An explicit empty
+DOM read can carry this as `firstSubmitSource`. Raw counts and response linkage
+keep their original meaning. Duplicate submits, competing units, a route
+change or completion invalidate the proof. Solo prepare, start revalidation
+and the matching first Watch consume it. The subsequent reply still needs
+the actual user-to-assistant evidence from the completed conversation.
+
 RCC counts nested semantic user wrappers with the same role-key and their bubble once. Separate DOM
 turns with the same rendered text remain ambiguous. If the source matches
 the request but cannot be bound, `source_observation` reports the prepare

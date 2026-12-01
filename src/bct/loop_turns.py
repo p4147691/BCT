@@ -21,6 +21,17 @@ _UNCONFIRMED_SEND = "RCC_HOST_OUTCOME_UNVERIFIED:UNKNOWN:RELAY_EXACT_USER_TURN_N
 
 _SOLO_OBSERVATION_SECONDS = 3600
 EVIDENCE_PLAN_PROTOCOL = "evidence-v1"
+REQUEST_REVIEW_PROTOCOL = "evidence-v2"
+_REQUEST_REVIEW_GUIDANCE = (
+    "Before planning, reconcile objective.instruction_text, prior decision, outstanding findings and receipts. "
+    "Before each decision compare the original request with the actual work and receipts. "
+    "Set turn_decision.request_review to a list covering the original text in order. Split separate "
+    "requests into separate entries. Each entry has source (exact excerpt, or use prior_index, 1-based "
+    "in previous_turn.decision.request_review), state (verified, pending or "
+    "unverified), finding (actual evidence or the missing check), and requirements (matching condition IDs, "
+    "or [] for an unplanned gap). Continue with an actionable next_instruction, wait for an external result, "
+    "or block when progress requires intervention. Complete only when every entry is verified."
+)
 
 _PLAN_FIELDS = ("remaining", "steps", "verification", "reason")
 _EXECUTION_PLAN_FIELDS = ("target", "inputs", "deliverables", "dependencies", "blockers")
@@ -75,9 +86,55 @@ def _plan_roadmap(plan):
 
 def _uses_evidence_plan(conditions):
     return bool(conditions) and all(
-        isinstance(condition, dict) and condition.get("planning_protocol") == EVIDENCE_PLAN_PROTOCOL
+        isinstance(condition, dict) and condition.get("planning_protocol") in (EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL)
         for condition in conditions.values()
     )
+
+
+def _review_original_request(items, original, conditions, route, prior):
+    if not isinstance(items, list) or not 1 <= len(items) <= 128:
+        raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+    remaining = " ".join(original.split())
+    reviewed = []
+    linked = set()
+    prior_boundaries = set()
+    position = 0
+    for entry in prior:
+        end = position + len("".join(entry["source"].split()))
+        if entry["state"] != "verified":
+            prior_boundaries.update((position, end))
+        position = end
+    position = 0
+    boundaries = {0}
+    for item in items:
+        if not isinstance(item, dict):
+            raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+        source = item.get("source")
+        if "prior_index" in item:
+            index = item["prior_index"]
+            if source is not None or type(index) is not int or not 1 <= index <= len(prior):
+                raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+            source = prior[index - 1]["source"]
+        excerpt = " ".join(_text(source).split())
+        if not remaining.startswith(excerpt):
+            raise LoopContractError("LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE")
+        remaining = remaining[len(excerpt):].lstrip()
+        position += len("".join(excerpt.split()))
+        boundaries.add(position)
+        state = item.get("state")
+        keys = item.get("requirements")
+        if (state not in ("verified", "pending", "unverified") or not isinstance(keys, list)
+                or any(not isinstance(k, str) or k not in conditions for k in keys)
+                or len(keys) != len(set(keys))):
+            raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+        if route == "complete" and (state != "verified" or not keys):
+            raise LoopContractError("LOOP_ORIGINAL_REQUEST_GAPS_REMAIN")
+        reviewed.append({"source": excerpt, "state": state, "requirements": keys,
+                         "finding": _text(item.get("finding"), 2000)})
+        linked.update(keys)
+    if remaining or not prior_boundaries <= boundaries or (route == "complete" and linked != conditions.keys()):
+        raise LoopContractError("LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE")
+    return reviewed
 
 
 def _plan_refs(value, *, required=True):
@@ -110,7 +167,7 @@ def _evidence_plan(value, conditions):
                 and not set(stage["depends_on"]) <= proof.keys()):
             raise LoopContractError("LOOP_PLAN_PREREQUISITE_EVIDENCE_REQUIRED")
     roadmap["stage_evidence"] = {key: _plan_refs(refs) for key, refs in proof.items()}
-    roadmap["protocol"] = EVIDENCE_PLAN_PROTOCOL
+    roadmap["protocol"] = next(iter(conditions.values()))["planning_protocol"]
     if "revision" in value:
         revision = value["revision"]
         if not isinstance(revision, dict):
@@ -258,7 +315,7 @@ class LoopTurns:
             fields = {"description", "test_target", "source_head"}
             protocol = value.get("planning_protocol")
             if (value.keys() != fields and
-                    (value.keys() != fields | {"planning_protocol"} or protocol != EVIDENCE_PLAN_PROTOCOL)):
+                    (value.keys() != fields | {"planning_protocol"} or protocol not in (EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL))):
                 raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
             target = _text(value["test_target"], 512)
             head = _text(value["source_head"], 64)
@@ -405,6 +462,9 @@ class LoopTurns:
                 "next_instruction and operation_refs. Call decide_complete with a result or artifact for "
                 "each original requirement in condition_evidence and its exact passing test receipt."
             )
+        if any(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
+               for c in objective["completion_conditions"].values()):
+            result["planning_guidance"] += " " + _REQUEST_REVIEW_GUIDANCE
         if plan:
             result["plan"]["plan"] = json.loads(result["plan"].pop("plan_json"))
         return result
@@ -650,6 +710,15 @@ class LoopTurns:
                     ORDER BY rowid DESC LIMIT 1""", (loop_id, turn, current["actor"])).fetchone()
             if plan is None and route not in {"blocked", "wait"}:
                 raise LoopContractError("LOOP_DETAIL_PLAN_REQUIRED")
+            conditions = json.loads(objective["conditions_json"])
+            request_review = None
+            if solo and any(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
+                            for c in conditions.values()):
+                prior = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
+                                   (loop_id, current["source_turn"])).fetchone()
+                previous_review = json.loads(prior[0] or "{}").get("request_review", []) if prior else []
+                request_review = _review_original_request(decision.get("request_review"), objective["instruction_text"],
+                                                          conditions, route, previous_review)
             turn_review = decision.get("turn_review")
             if turn_review is not None or (plan and "target" in json.loads(plan["plan_json"])):
                 if not isinstance(turn_review, dict):
@@ -704,7 +773,6 @@ class LoopTurns:
                         route="blocked"
                         next_instruction="Review the saved evidence, then explicitly resume without replaying unresolved effects."
             if route == "complete":
-                conditions = json.loads(objective["conditions_json"])
                 source = db.execute("SELECT * FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
                                     (loop_id, current["source_turn"])).fetchone()
                 if not solo and (source is None or source["actor"] != "SUPERVISOR"
@@ -735,6 +803,8 @@ class LoopTurns:
                 value["solo_no_progress"] = not fresh
             if turn_review is not None:
                 value["turn_review"] = turn_review
+            if request_review is not None:
+                value["request_review"] = request_review
             if plan:
                 stage_id = json.loads(plan["plan_json"]).get("active_stage_id")
                 if stage_id:

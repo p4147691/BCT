@@ -93,8 +93,8 @@
       },
       {
         "path": "content.js",
-        "size": 454,
-        "sha256": "4dfc55e1a027919a34beee0df85e9578914b12ba7bc9d03f1fe5fc55f22374e2"
+        "size": 484,
+        "sha256": "9ad535595acf8a2b4f6287274b122ea11f96abb87addac3d88efa6b2813f6881"
       },
       {
         "path": "content/activity_reporter.js",
@@ -103,13 +103,13 @@
       },
       {
         "path": "content/content_router.js",
-        "size": 30405,
-        "sha256": "4b36d4c24b61fdaa020a03bcbfda29eeec878a857897063c7cb6954540f66a53"
+        "size": 30633,
+        "sha256": "8e73ff00ae1542084a6f2199302b41dc76894ec5eba7933d4d2574eada87e575"
       },
       {
         "path": "content/conversation_dom.js",
-        "size": 27860,
-        "sha256": "cb637cc2fe6c885b7c8c8f45329c9c52dd37dc8df4c188352d0ba3e52ff4a944"
+        "size": 35517,
+        "sha256": "1c87e689ecf9ff2dc7e4ad91e47d8bd9e1d019e1636b39670ad01e4fbf1ea634"
       },
       {
         "path": "content/conversation_rename.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "e9c534eabdda426c3017fec77be559a9dd9b498af7dc1fc27f436a09aaee4761"
+    "aggregateSha256": "7e239960235aca77debed027d015aa78440452b431a8cef95d27070624d75049"
   },
   "activeLoaderGraph": {
     "background": [
