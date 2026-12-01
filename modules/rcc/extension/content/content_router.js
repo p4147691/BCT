@@ -422,10 +422,15 @@ if (message.type === 'relay:readLatestAssistant') {
     // A replacement may bind during the async hashes above. An empty DOM
     // snapshot can only report the gap; the next read verifies its live key.
     if (recovery && !latestUserUnit) recovery.turnKey = '';
+    const submitState = message.captureFirstSubmit === true ? firstSubmitObservation() : '';
+    const progress = message.verifySoloProgress === true && !terminal && latestUserUnit
+      ? await visibleSoloProgressSha256(latestUserUnit, assistantUnits) : '';
     return {
       ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
       ...(recovery && {firstSubmitRecovery: recovery}),
-      ...(message.captureFirstSubmit === true && {firstSubmitObservation: firstSubmitObservation()}),
+      ...(submitState && {firstSubmitObservation: submitState}),
+      ...(submitState === 'RELEASED' && firstSubmitReleaseReason && {firstSubmitReleaseReason}),
+      ...(message.verifySoloProgress === true && {visibleSoloProgressSha256: progress}),
       observationState: node ? (terminal ? 'TERMINAL' : 'IN_PROGRESS') : 'EMPTY',
       generating, terminal, inputReady: terminal && composerReady, responseTurnKey,
       latestUserTurnKey, latestUserSha256, latestUserTextOccurrenceCount,

@@ -84,6 +84,43 @@ class SoloReplacementTests(unittest.IsolatedAsyncioTestCase):
                 if scenario=="released":
                     self.assertEqual(reads,[CHAT])
 
+    def test_first_watch_can_observe_segments_merging_into_one_answer(self):
+        from bct.loop_source_capture import first_reply_segments_time
+
+        body = "The final answer."
+        sha = hashlib.sha256(body.encode()).hexdigest()
+        target = {"conversation_key": CHAT, "window_id": 3, "tab_id": 2}
+        before = dict(ok=True, conversationKey=CHAT, tabId=2, windowId=3, observedAt=100,
+                      responseTurnCount=3, responseTurnKey=OTHER, responseSha256="b"*64,
+                      observationState="IN_PROGRESS", terminal=False, completedLatestUserTurnKey="",
+                      latestUserTurnKey=TURN, latestUserSha256="a"*64, latestUserTextOccurrenceCount=1,
+                      responseSourceUserTurnKey=TURN, responseSourceUserSha256="a"*64, responseSourceUserTextOccurrenceCount=1)
+        self.assertEqual(first_reply_segments_time(before, target, TURN, "a"*64), 100)
+        for change in ({"terminal": True}, {"latestUserTextOccurrenceCount": True}, {"responseTurnCount": 1},
+                       {"windowId": 9}, {"responseSourceUserTurnKey": ""}, {"responseTurnKey": ""}, {"observedAt": None}):
+            self.assertIsNone(first_reply_segments_time({**before, **change}, target, TURN, "a"*64))
+        context = dict(execution_path="LOOP", instance_id="a"*32, watched_session_id="b"*32, watched_tab_id=2,
+                       watched_window_id=3, baseline_count=3, baseline_key=OTHER, baseline_sha="b"*64,
+                       baseline_generating=False, first_reply_segments_observed_at=100,
+                       source_user_turn_key=TURN, source_user_sha256="a"*64)
+        row = dict(context=context, conversation_key=CHAT, response_turn_id="first")
+        after = {**before, "observedAt": 101, "responseTurnCount": 1, "responseText": body, "responseSha256": sha,
+                 "observationState": "TERMINAL", "terminal": True, "inputReady": True, "generating": False}
+        service = SendDelayedMessageService.__new__(SendDelayedMessageService)
+        for key in (OTHER, CHAT):
+            service.latest = Mock(return_value={**after, "responseTurnKey": key})
+            self.assertTrue(service._response_for(row)["response_complete"])
+            service.latest.assert_called_once_with(instance_id="a"*32, conversation_key=CHAT,
+                                                   expected_attachment=("b"*32, 2, 3))
+        for change in ({"observedAt": 100}, {"observedAt": None}, {"responseTurnKey": ""}, {"responseTurnCount": 0},
+                       {"responseSha256": "b"*64}, {"latestUserTurnKey": ""}, {"responseSourceUserSha256": "f"*64},
+                       {"latestUserTextOccurrenceCount": 2}, {"tabId": 7}, {"terminal": False}, {"inputReady": False}):
+            service.latest = Mock(return_value={**after, **change})
+            self.assertEqual(service._response_for(row), {}, change)
+        del context["first_reply_segments_observed_at"]
+        service.latest = Mock(return_value=after)
+        self.assertEqual(service._response_for(row), {})
+
     def test_recovered_watch_requires_exact_attachment_source_and_new_terminal_reply(self):
         body = "Finished."
         sha = hashlib.sha256(body.encode()).hexdigest()

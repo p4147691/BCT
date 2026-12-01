@@ -210,15 +210,40 @@ conversation and contain a keyed user turn, a positive occurrence count and a
 different user hash. If its hash matches, it counts as a competing source and
 cannot become the Manager. A competing first-submit proof or an inconclusive
 read keeps the source unverified. Core scans the other candidates before
-returning `LOOP_START_SOURCE_COMPETITOR_UNVERIFIED`. Watch registration and
-message delivery use the existing execution route.
+returning `LOOP_START_SOURCE_COMPETITOR_UNVERIFIED`.
+
+Chrome can explicitly deny content access to an unready peer. When every other
+peer is accounted for and one eligible instruction has a unique first-turn UUID
+or a pending replacement bound to that UUID and its hash, public `prepare_solo`
+can return `SOURCE_CONFIRMATION_REQUIRED`. It provides a temporary handle and
+an unpredictable `display_line`. The assistant displays that line as ordinary
+progress in the same response, then calls `start_solo` with the handle, the
+original instruction and the first plan. The user submits the instruction once.
+The handle expires after 120 seconds and belongs to the issuing server, Work,
+principal and assignment epoch.
+
+During start, Core reads the original RCC instance, session, window, tab and
+conversation. A same-document move may preserve the submit observer. After a
+detached first turn reappears, both its durable UUID and its text hash must
+match. Core verifies one current user occurrence, the ongoing reply's source
+and the digest of the issued visible line. A later assistant segment may already
+be displaying other text. The opt-in RCC read checks the visible assistant prose
+after that user turn. An unreadable proof, a known competing instruction, a change
+of attachment or an expired handle stops intake. Core rescans the roster and
+rechecks the exact selected source before saving the objective and its first
+plan. Watch registration and message delivery use the existing execution route.
+When the first Watch observes multiple in-progress assistant segments on that
+unique first user turn, it records the observation time. If those segments
+merge, the Watch requires a later terminal observation on the same attachment,
+the same unique source, a valid reply UUID, a changed digest and a ready input.
 
 An operator can arm capture before sending the one test message in a new tab.
 In the directory containing the active state database, create
 `solo-prepare-capture/target.json` with the instance_id, session_id, window_id
 and tab_id from fresh RCC state, plus the integer expires_at_unix (UTC seconds,
-within the next hour). Omit the selector during ordinary use. Capture applies
-only to the public `prepare_solo` action, independently of its source decision.
+within the next hour). Omit the selector during ordinary use. Capture records
+the public `prepare_solo` and any `start_solo_source_confirmation` in separate
+receipts. The source decision also works with capture disabled.
 The operator also records timed, content-free UI attributes for that tab to
 compare the last screen observation before the call with the RCC observation.
 
@@ -231,12 +256,14 @@ the selected attachment. NO_REPLY and NO_ENVELOPE have no RCC source evidence.
 A returned envelope records the actual requestId and allowlisted fields.
 Field absence, null, empty strings, zero and positive counts are preserved.
 Unrecognized identifiers or types appear in invalid_fields. submitted_hash_matches
-is present when there is a valid observed hash. Start-time revalidation and
-independent RCC probes do not write these receipts. WRITE_FAILED reports a
+is present when there is a valid observed hash. The confirmation receipt can
+include the reply source key, its count and hashes, and `origin_line_verified`.
+Independent RCC probes use their own receipts. WRITE_FAILED reports a
 local evidence failure while preserving the source decision.
 The selected read requests a snapshot of the existing document observer.
 `UNARMED`, `ARMED`, `PROVISIONAL`, `AWAITING_REPLACEMENT`, `KEY_OBSERVED`, `BOUND` and `RELEASED`
-describe its state at read time. RELEASED includes expiry and invalidation.
+describe its state at read time. RELEASED can include an allowlisted
+`firstSubmitReleaseReason` such as EXPIRED or UNSEEN_USER_REMOVED.
 `first_submit_proof_state` records whether the reply omitted the proof,
 included a rejected proof, or supplied one that passed the Core envelope checks.
 The submitted hash match is recorded separately.

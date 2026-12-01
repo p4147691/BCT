@@ -984,7 +984,11 @@
         },
         {
           "path": "src/bct/loop_source_capture.py",
-          "symbol": "SoloSourceCapture (operator-selected prepare_solo observation)"
+          "symbol": "SoloSourceCapture (operator-selected prepare_solo and source-confirmation observations)"
+        },
+        {
+          "path": "src/bct/loop_solo_origin.py",
+          "symbol": "SoloOrigins / SoloOrigin.witnessed (expiring Work-bound proof of the calling chat)"
         },
         {
           "path": "src/bct/loop_self_dispatch.py",
@@ -992,7 +996,7 @@
         },
         {
           "path": "modules/rcc/extension/content/conversation_dom.js",
-          "symbol": "retainedFirstSubmitSource (same-document first submit from the general Chat composer)"
+          "symbol": "retainedFirstSubmitSource / visibleSoloProgressSha256 (first-submit continuity and visible progress after the exact user turn)"
         },
         {
           "path": "src/bct/persistent_loop_recovery.py",
@@ -1003,7 +1007,7 @@
           "symbol": "bct_loop_recipe (official LOOP public adapter)"
         }
       ],
-      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read. Its attached proof and the raw count remain independently inspectable. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
+      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
       "effects": [
         "durable-loop-run-and-continuation",
         "missing-supervisor-bootstrap",

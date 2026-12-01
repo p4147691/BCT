@@ -152,6 +152,15 @@ class ProtectedRccRouteTests(unittest.TestCase):
         for action in ("install", "verify-installed", "rollback"):
             self.assertEqual(DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest), route)
 
+    def test_origin_candidate_routes_to_verified_stage_and_separate_journal(self):
+        digest = "654fbc2da0c96ca95291b6b847b1a1fb8e8872f4d8d6bf912b89e6c66eb63dbb"
+        route = DeployFeature._rcc_route_config("rcc-inspect-composer-rebind", digest)
+        self.assertEqual(route["pinned_manifest_sha256"], digest)
+        self.assertEqual(route["backup_source"].parent.name, "RCC_SOLO_ORIGIN_501")
+        self.assertEqual(route["journal_root"].name, "rcc-guarded-install-solo-origin-501")
+        for action in ("install", "verify-installed", "rollback"):
+            self.assertEqual(DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest), route)
+
     def test_pr388_versioned_61_candidate_and_legacy_route_remain_separate(self):
         old_route = DeployFeature._rcc_route_config("rcc-inspect")
         new_route = DeployFeature._rcc_route_config("rcc-inspect-pr388")

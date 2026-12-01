@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "fa1b459664f9ac75797649ad03694cd1d6047d2c5a5f6dd800ccaedd6df8268e",
+  "source_fingerprint": "0d3ee26955854db800214ce4708ae13bd7469c780505de1fdea5e0f64fea2617",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "a521f1f0f9bda90ad7704c64b2973873dcbd0a37218c4f19ea52360ac7a8ee41",
+    "docs/component-library.v1.json": "2142f4917628d732e0119e372eebc3a4bfc68e4511bdb9eceb0f24a80031c039",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -17,7 +17,7 @@
     "modules/monitor/extension/monitor-bct-thumbnail-projection.js": "844b22e3ce253938e8672d86979ff6d462bdbeb14e55f59452462373ffa4b03d",
     "modules/monitor/extension/monitor-node-token-visual-contract.js": "08e8b59f51a46c31d13784b56beefa8ae3365d076e665a016425b3306282e1bc",
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
-    "modules/rcc/extension/content/conversation_dom.js": "93d1feb69f527bf85d5ce671f89b008d136e8d4f4e802fb4ea88473560257ba4",
+    "modules/rcc/extension/content/conversation_dom.js": "7974f69623da3a144d1ffd3458735d9394fdc58d0b66f5084fa52b8431855baa",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
@@ -52,18 +52,19 @@
     "src/bct/loop_result.py": "c7447cf96bf7ad820a7044fb7c13511a68f3bb32d92547e957ac1110f15feb16",
     "src/bct/loop_self_continuation.py": "5e0bd46876278c27e87e0c716f38702cc608229e018abc128d47f5076d661851",
     "src/bct/loop_self_dispatch.py": "11a5cde9ac71889abff29214d520b6f393d3680fba58e68bd10333564f11180a",
-    "src/bct/loop_source_capture.py": "cadfd3b4d56d561675739243a03ab25a702b1358d1973bebbc3c4b919a664e0c",
+    "src/bct/loop_solo_origin.py": "3a53c92661ea55c0d609d3baa8e41c7aca657f82c0994f37188b10d4397fed4f",
+    "src/bct/loop_source_capture.py": "4b4ca039ddc7a9002a3d52e5c9c3d0909086f52b8aa588416d47fae52715fb3d",
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
     "src/bct/loop_turns.py": "b0b6a691e8ba92f355d063240040f501c52f883afae1d997c25d28017c24d704",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
-    "src/bct/mcp_server.py": "3e0db8235434498fe9bfd898abe604fad1bde11c1e64d1cc61aaf772fa6c44d6",
+    "src/bct/mcp_server.py": "59ffc0537b9e22ea699d8ef6ab725fd46cb6e4e4f8db5ee861d874198f261329",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "f770080d682ee73e75f13f35d8d6f689656d26f4921cf24f0165d503493d3d15",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "2590ef483bc2e6c83f45440e961e27181a47c6b6c47f58786e1f1560b78a3c4a",
+    "src/bct/persistent_loop_runtime.py": "55afdba57b2dde0208fe802b267cbaf4c2d8372ed9999b6a48de33e00e6d15f8",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -77,7 +78,7 @@
     "src/bct/recipes/runtime.py": "c9cd3a2ce51b2acdc7539fb44c6488b1d9ccaac6d2953755965c0ecf90c00667",
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
     "src/bct/runtime_server.py": "227b8d0a7576dc01443fbefd45b3c7d32c1d1af9598f5c3bc934a229f1dbc32a",
-    "src/bct/send_delayed_message.py": "ed2cc633f0f576f7a7e1338f9cdadf689c8842191be2fc0e17380f587012b3d5",
+    "src/bct/send_delayed_message.py": "605016efff8129a3a5dae7a34c60062fa80d1b5c73d1b17c0956a671d391811c",
     "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",
     "src/bct_maintenance/admission.py": "39c38ac39849e2ab832e716414fb4cf8d3ddb2ef19d0b176bb0c71c8fee72897",
@@ -1486,7 +1487,11 @@
           },
           {
             "path": "src/bct/loop_source_capture.py",
-            "symbol": "SoloSourceCapture (operator-selected prepare_solo observation)"
+            "symbol": "SoloSourceCapture (operator-selected prepare_solo and source-confirmation observations)"
+          },
+          {
+            "path": "src/bct/loop_solo_origin.py",
+            "symbol": "SoloOrigins / SoloOrigin.witnessed (expiring Work-bound proof of the calling chat)"
           },
           {
             "path": "src/bct/loop_self_dispatch.py",
@@ -1494,7 +1499,7 @@
           },
           {
             "path": "modules/rcc/extension/content/conversation_dom.js",
-            "symbol": "retainedFirstSubmitSource (same-document first submit from the general Chat composer)"
+            "symbol": "retainedFirstSubmitSource / visibleSoloProgressSha256 (first-submit continuity and visible progress after the exact user turn)"
           },
           {
             "path": "src/bct/persistent_loop_recovery.py",
@@ -1505,7 +1510,7 @@
             "symbol": "bct_loop_recipe (official LOOP public adapter)"
           }
         ],
-        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read. Its attached proof and the raw count remain independently inspectable. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
+        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",

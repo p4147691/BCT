@@ -1,6 +1,7 @@
 """Offline Chromium -> candidate RCC -> public prepare_solo. Requires local Playwright."""
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 import tempfile
@@ -60,9 +61,71 @@ CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthe
          "native_provisional_changed", "native_provisional_later_turn", "native_provisional_route_change",
          "native_provisional_no_alias", "native_provisional_extra_bubble")
 GAP_CASES = ("match", "duplicate", "other_text", "later_turn", "second_submit", "route_change", "terminal", "expired")
+UUID_GAPS = ("match", "different_key", "duplicate", "other_text")
+
+
+async def install_read_adapter(page):
+    await page.add_script_tag(content="""
+        const endpointSessionReady = Promise.resolve(), endpointSessionId = 'b'.repeat(32);
+        async function loadState() {return {settings:{instanceId:'a'.repeat(32)}};}
+        const browserGateway = {
+          getExactTab: async () => ({windowId:3,url:location.href}), isChatTab: () => true,
+          sendWithReceiver: (_,msg) => new Promise(resolve => receive(msg,{id:'fixture'},resolve))
+        };""")
+    await page.add_script_tag(path=EXT / "domain/tab_group_service.js")
+
+
+async def check_progress_projection(page, conversation, user_key):
+    line = "BCT 시작 확인 " + uuid.uuid4().hex
+    digest = hashlib.sha256(line.encode()).hexdigest()
+    results = []
+    for kind in ("earlier_segment", "last_segment", "before_latest_user", "user_only", "hidden", "transparent",
+                 "aria_hidden", "code", "tool_details", "two_markers", "terminal", "ordinary_read"):
+        await page.evaluate("""([kind,line,key]) => {
+            main.replaceChildren();
+            function segment(text) {
+                const el=document.createElement('div');
+                el.dataset.messageAuthorRole='assistant';
+                const md=document.createElement('div');
+                md.className='markdown';
+                const p=document.createElement(kind==='code' ? 'code' : 'p');
+                p.textContent=text; md.append(p); el.append(md); main.append(el);
+                return p;
+            }
+            if(kind==='before_latest_user') segment(line);
+            keyed(key,kind==='user_only' ? line : 'Check the input');
+            if(kind!=='before_latest_user' && kind!=='user_only') {
+                const p=segment(line);
+                if(kind==='hidden') p.hidden=true;
+                if(kind==='transparent') p.style.opacity='0';
+                if(kind==='aria_hidden') p.setAttribute('aria-hidden','true');
+                if(kind==='tool_details') {const d=document.createElement('details'); d.open=true; p.replaceWith(d);d.append(p);}
+            }
+            if(kind==='two_markers') segment('BCT 시작 확인 '+'f'.repeat(32));
+            if(kind!=='last_segment') segment('Preparing the first plan');
+            if(kind==='terminal') {
+                const copy=document.createElement('button'); copy.dataset.testid='copy-turn-action-button';
+                main.lastElementChild.append(copy);
+            }
+        }""", [kind, line, user_key])
+        response = await page.evaluate("args => getLatestAssistantMessage(args)", dict(
+            instanceId="a"*32, sessionId="b"*32, windowId=3, tabId=2, conversationKey=conversation,
+            verifySoloProgress=kind != "ordinary_read"))
+        assert response.get("ok") is True, (kind, response.get("error"))
+        actual = response.get("visibleSoloProgressSha256")
+        if kind == "ordinary_read":
+            assert "visibleSoloProgressSha256" not in response
+        else:
+            assert actual == (digest if kind in ("earlier_segment", "last_segment") else ""), kind
+        if kind == "earlier_segment":
+            assert line not in response["responseText"] and response["responseSourceUserTurnKey"] == user_key
+        results.append({"case": kind, "digest_present": bool(actual)})
+    return results
 
 
 async def render_replacement(page, button, case, key, text):
+    if case == "different_key":
+        key = str(uuid.uuid4()) + ":0:user"
     if case == "second_submit":
         await button.click()
     elif case == "route_change":
@@ -105,14 +168,7 @@ async def run_case(browser, name, *, verify_capture=True):
         manifest = json.loads((EXT / "manifest.json").read_bytes())
         for script in manifest["content_scripts"][0]["js"]:
             await page.add_script_tag(path=EXT / script)
-        await page.add_script_tag(content="""
-            const endpointSessionReady = Promise.resolve(), endpointSessionId = 'b'.repeat(32);
-            async function loadState() {return {settings:{instanceId:'a'.repeat(32)}};}
-            const browserGateway = {
-              getExactTab: async () => ({windowId:3,url:location.href}), isChatTab: () => true,
-              sendWithReceiver: (_,msg) => new Promise(resolve => receive(msg,{id:'fixture'},resolve))
-            };""")
-        await page.add_script_tag(path=EXT / "domain/tab_group_service.js")
+        await install_read_adapter(page)
         editor = page.get_by_role("textbox")
         button = page.get_by_test_id("send-button")
         if name.startswith("native_"):
@@ -142,25 +198,34 @@ async def run_case(browser, name, *, verify_capture=True):
             await button.click()
         trace = [await trace_retention(page, "submit")]
         provisional = name.startswith("native_provisional")
-        gap = name.removeprefix("native_provisional_gap_") if name.startswith("native_provisional_gap_") else ""
+        uuid_gap = name.startswith("native_uuid_gap_")
+        gap = name.partition("_gap_")[2]
         rendered = "BCT Control " + PROMPT
         await page.evaluate("""([text,attach]) => {window.original = bubble(); if(text) original.textContent=text;
-            if(attach) main.append(original)}""", [rendered if provisional else None, name != "native_provisional_no_alias"])
+            if(attach) main.append(original)}""", [rendered if provisional or uuid_gap else None, name != "native_provisional_no_alias"])
         await page.evaluate("id => history.replaceState(null, '', '/c/local-chatgpt%3A'+id)", temporary)
         text = {"chip_rendered": "BCT Control " + PROMPT, "wrong_text": "A different source."}.get(name)
         initial = "local-" + temporary + ":0:user" if provisional and name != "native_provisional_control" else key
         if name == "native_provisional_later_turn":
             initial = user + ":1:user"
-        await page.evaluate("""([key,text,other]) => {
+        await page.evaluate("""([key,text,other,move]) => {
             window.actual = keyed(key,text); original.hidden = true;
+            if (move) {
+                const section = document.createElement('section');
+                section.dataset.turnKey = key.split(':')[0];
+                section.append(actual); main.append(section);
+            }
             if(other) actual.firstElementChild.dataset.contentSearchUnitKey = other;
         }""", [initial, (("Another source" if name == "native_provisional_wrong_text" else rendered)
-                         if provisional else text),
-               "pending:0:user" if name == "native_provisional_nested" else None])
+                         if provisional or uuid_gap else text),
+               "pending:0:user" if name == "native_provisional_nested" else None, uuid_gap])
         trace.append(await trace_retention(page, "initial_key_on_temporary_route"))
         if name == "no_bound_key":
             await page.evaluate("actual.remove()")
-        await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
+        if uuid_gap:
+            await page.evaluate("id => {actual.parentElement.remove(); history.replaceState(null,'','/c/'+id)}", conversation)
+        else:
+            await page.evaluate("id => history.replaceState(null, '', '/c/'+id)", conversation)
         if provisional:
             trace.append(await trace_retention(page, "same_nodes_on_saved_route"))
             if name == "native_provisional_duplicate":
@@ -231,17 +296,19 @@ async def run_case(browser, name, *, verify_capture=True):
                 result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
                     instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
-            if gap or name == "native_provisional_unresolved":
+            if gap or name in ("native_provisional_unresolved", "no_bound_key"):
                 assert calls[0] == 0 and len(calls) > 1
                 assert receipt["prior_reads"][0]["rcc"]["firstSubmitObservation"] == "AWAITING_REPLACEMENT"
+                if uuid_gap:
+                    assert receipt["prior_reads"][0]["rcc"]["firstSubmitRecovery"]["priorTurnKey"] == key
                 expected = "LOOP_START_SOURCE_REPLACEMENT_CHANGED" if gap else "LOOP_START_SOURCE_REPLACEMENT_TIMEOUT"
                 if gap == "match":
                     expected = "PREPARED"
-                    assert result["source_user_turn_key"] == key and calls[-1] == 1
+                    assert result.get("source_user_turn_key") == key and calls[-1] == 1, (name, receipt)
                     assert receipt["submitted_hash_matches"] and receipt["rcc"]["firstSubmitObservation"] == "BOUND"
                 assert receipt["outcome"] == expected, (name, receipt)
                 return dict(case=name, trace=trace, **receipt)
-            assert calls == [0]
+            assert calls == [0], (name, calls)
             expected = "PREPARED" if name in ("click", "enter", "chip_rendered", "native_click", "native_enter",
                                                "native_provisional_control", "native_provisional", "native_provisional_nested") else "LOOP_START_SOURCE_NOT_FOUND"
             assert receipt["outcome"] == expected, dict(case=name, trace=trace, **receipt)
@@ -262,6 +329,8 @@ async def run_case(browser, name, *, verify_capture=True):
                 assert receipt["first_submit_hash_matches"] is False
             else:
                 assert "firstSubmitSource" not in receipt["rcc"]
+            if name == "native_click":
+                receipt["progress_checks"] = await check_progress_projection(page, conversation, key)
             return dict(case=name, trace=trace, **receipt)
     finally:
         await context.close()
@@ -272,7 +341,8 @@ async def main(options):
         browser = await playwright.chromium.launch(executable_path=options.chromium, args=[
             "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
         try:
-            cases = (*CASES, *("native_provisional_gap_" + suffix for suffix in GAP_CASES))
+            cases = (*CASES, *("native_provisional_gap_" + suffix for suffix in GAP_CASES),
+                     *("native_uuid_gap_" + suffix for suffix in UUID_GAPS))
             rows = [await run_case(browser, name) for name in cases]
             with options.receipts.open("x", encoding="utf-8") as stream:
                 json.dump(dict(chromium=browser.version, cases=rows), stream, indent=2)

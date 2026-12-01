@@ -747,6 +747,9 @@ def build_mcp(
         title="LOOP",
         description=(
             "For a solo request in BCT Control use action=prepare_solo then action=start_solo. "
+            "If prepare returns SOURCE_CONFIRMATION_REQUIRED, show its display_line verbatim on a separate "
+            "visible assistant progress line in this same response before calling start_solo. "
+            "Use the returned entry_context_id. Never send a browser message or repeat the user's request. "
             "For solo start, supply plan.completion_conditions as an object keyed by requirement ID, each "
             "with description, exact unittest test_target and full Git source_head. Omit top-level "
             "completion_conditions when using plan.completion_conditions. Include plan.initial_plan. "

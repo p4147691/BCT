@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
-from .loop_source_capture import entry_run_suffix, replacement_observation, retained_first_submit
+from .loop_source_capture import (entry_run_suffix, first_reply_segments_time, replacement_observation,
+                                  retained_first_submit, terminal_after_segments)
 from .continuation_primitives import (
     ActionRequest, Alarm, ContinuationContext, ContinuationDecision,
     ContinuationRoute, branch_for_decision, response_ready_alarm,
@@ -523,12 +524,17 @@ class DurableWatchLedger:
                              or baseline["latestUserTextOccurrenceCount"] != 1))):
                         raise ValueError("LOOP_PREPARED_SOURCE_CHANGED")
                     if watched_session_id and baseline.get("observationState") == "IN_PROGRESS":
-                        marker = replacement_observation(baseline, {"conversation_key": conversation_key,
-                            "tab_id": watched_tab_id, "window_id": watched_window_id})
+                        target = {"conversation_key": conversation_key, "tab_id": watched_tab_id,
+                                  "window_id": watched_window_id}
+                        marker = replacement_observation(baseline, target)
                         if (marker and marker["turnKey"] and context["baseline_key"]
                                 and type(context["baseline_count"]) is int and context["baseline_count"] > 0
                                 and re.fullmatch(r"[a-f0-9]{64}", context["baseline_sha"])):
                             context["first_submit_replacement_id"] = marker["observationId"]
+                        segment_time = first_reply_segments_time(baseline, target, context["source_user_turn_key"],
+                                                                 context["source_user_sha256"])
+                        if segment_time is not None:
+                            context["first_reply_segments_observed_at"] = segment_time
             if exclusive_conversation_watch:
                 overlapping = db.execute(
                     "SELECT task_id,generation FROM delayed_send_watches "
@@ -1673,7 +1679,8 @@ class SendDelayedMessageService:
         target = matches[0]
         return (session_id, int(target["tabId"]), int(target["windowId"]))
 
-    def latest(self, *, instance_id: str, conversation_key: str, expected_attachment=None, capture_first_submit=False):
+    def latest(self, *, instance_id: str, conversation_key: str, expected_attachment=None,
+               capture_first_submit=False, verify_solo_progress=False):
         import secrets
         session, tab, window = self._locate(instance_id, conversation_key)
         if expected_attachment is not None and (session, tab, window) != expected_attachment:
@@ -1684,7 +1691,8 @@ class SendDelayedMessageService:
             command="read-latest-assistant",
             extra={"instanceId":instance_id, "sessionId":session,
                    "tabId":tab,"windowId":window,"conversationKey":conversation_key,
-                   **({"captureFirstSubmit": True} if capture_first_submit and expected_attachment is not None else {})},
+                   **({"captureFirstSubmit": True} if capture_first_submit and expected_attachment is not None else {}),
+                   **({"verifySoloProgress": True} if verify_solo_progress and expected_attachment is not None else {})},
             timeout_s=5.0,
         )
 
@@ -1944,17 +1952,19 @@ class SendDelayedMessageService:
         instance, worker=ctx["instance_id"],row["conversation_key"]
         binding = loop_observed_send_binding(ctx)
         replaced = ctx.get("execution_path") == "LOOP" and bool(ctx.get("first_submit_replacement_id"))
-        if replaced:
+        segment_time = ctx.get("first_reply_segments_observed_at") if ctx.get("execution_path") == "LOOP" else None
+        tracked_segments = type(segment_time) is int and segment_time > 0
+        if replaced or tracked_segments:
             binding = (ctx["watched_session_id"], ctx["watched_tab_id"], ctx["watched_window_id"])
         observed = (self.latest(instance_id=instance, conversation_key=worker,
                                 expected_attachment=binding)
                     if binding else self.latest(instance_id=instance, conversation_key=worker))
         if observed.get("ok") is not True:
             return reject("RCC_READ_UNAVAILABLE")
-        if replaced and (observed.get("conversationKey"), observed.get("tabId"), observed.get("windowId")) != (
+        if (replaced or tracked_segments) and (observed.get("conversationKey"), observed.get("tabId"), observed.get("windowId")) != (
                 worker, ctx["watched_tab_id"], ctx["watched_window_id"]):
             return reject("RCC_READ_UNAVAILABLE")
-        if replaced and any(type(observed.get(k)) is not int for k in (
+        if (replaced or tracked_segments) and any(type(observed.get(k)) is not int for k in (
                 "latestUserTextOccurrenceCount", "responseSourceUserTextOccurrenceCount", "responseTurnCount")):
             return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         current_count=observed.get("responseTurnCount")
@@ -1977,7 +1987,7 @@ class SendDelayedMessageService:
             return reject("SOURCE_KEY_OR_SHA_MISSING")
         if (observed.get("latestUserTextOccurrenceCount") != 1
                 or observed.get("responseSourceUserTextOccurrenceCount") != 1
-                ) and (planned_source or replaced or "first_submit_at" in ctx or source_key.startswith("fallback-turn-")):
+                ) and (planned_source or replaced or tracked_segments or "first_submit_at" in ctx or source_key.startswith("fallback-turn-")):
             return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         observed_source_key = str(observed.get("responseSourceUserTurnKey") or "")
         observed_latest_key = str(observed.get("latestUserTurnKey") or "")
@@ -2088,9 +2098,10 @@ class SendDelayedMessageService:
         # increasing the count. Both the reply key and hash must change.
         replaced_reply = (replaced and current_count == baseline_count and response_changed
                           and observed.get("observationState") == "TERMINAL")
-        if not (changed or (trusted_self_source and response_changed) or replaced_reply):
-            return reject("RESPONSE_NOT_NEW")
         response_key = str(observed.get("responseTurnKey") or "")
+        segments_completed = tracked_segments and terminal_after_segments(observed, baseline_count, ctx["baseline_sha"], segment_time)
+        if not (changed or (trusted_self_source and response_changed) or replaced_reply or segments_completed):
+            return reject("RESPONSE_NOT_NEW")
         same_inflight_turn_completed = (
             ctx.get("baseline_generating") is True
             and current_count >= baseline_count
@@ -2102,7 +2113,7 @@ class SendDelayedMessageService:
                 or observed.get("generating") is not False
                 or not response_key.strip()
                 or (response_key == ctx.get("baseline_key")
-                    and not same_inflight_turn_completed)):
+                    and not (same_inflight_turn_completed or segments_completed))):
             return reject("RESPONSE_NOT_TERMINAL")
         return normalize_rcc_latest_assistant(
             observed,conversation_key=worker,

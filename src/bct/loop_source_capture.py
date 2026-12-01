@@ -1,4 +1,4 @@
-"""Operator-armed, local evidence from one exact tab during public solo prepare."""
+"""Operator-armed local evidence from a solo prepare and its source confirmation."""
 from __future__ import annotations
 
 import hashlib
@@ -23,6 +23,32 @@ def _identifier(value, pattern):
 def entry_run_suffix(work_id, conversation_key, turn_key, source_sha):
     payload = json.dumps([work_id, conversation_key, turn_key, source_sha])
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
+def first_reply_segments_time(reply, target, turn_key, user_sha):
+    """Anchor an ongoing multi-segment response to one visible first user turn."""
+    if (reply.get("ok") is True and reply.get("terminal") is False and reply.get("observationState") == "IN_PROGRESS"
+            and reply.get("completedLatestUserTurnKey") == "" and reply.get("conversationKey") == target["conversation_key"]
+            and type(reply.get("tabId")) is int and reply["tabId"] == target["tab_id"]
+            and type(reply.get("windowId")) is int and reply["windowId"] == target["window_id"]
+            and _identifier(turn_key, _UUID + r":0:user") and _identifier(user_sha, r"[a-f0-9]{64}")
+            and reply.get("latestUserTurnKey") == reply.get("responseSourceUserTurnKey") == turn_key
+            and reply.get("latestUserSha256") == reply.get("responseSourceUserSha256") == user_sha
+            and all(type(reply.get(name)) is int and reply[name] == 1 for name in (
+                "latestUserTextOccurrenceCount", "responseSourceUserTextOccurrenceCount"))
+            and type(reply.get("responseTurnCount")) is int and reply["responseTurnCount"] > 1
+            and _identifier(reply.get("responseTurnKey"), _UUID) and _identifier(reply.get("responseSha256"), r"[a-f0-9]{64}")
+            and type(reply.get("observedAt")) is int and reply["observedAt"] > 0):
+        return reply["observedAt"]
+    return None
+
+
+def terminal_after_segments(reply, count, baseline_sha, observed_at):
+    """Only called on the same attachment after rechecking both source keys, hashes and counts."""
+    return (0 < reply["responseTurnCount"] <= count and reply.get("observationState") == "TERMINAL"
+            and type(reply.get("observedAt")) is int and reply["observedAt"] > observed_at
+            and _identifier(reply.get("responseTurnKey"), _UUID) and _identifier(reply.get("responseSha256"), r"[a-f0-9]{64}")
+            and reply["responseSha256"] != baseline_sha)
 
 
 def retained_first_submit(response, conversation_key):
@@ -67,7 +93,13 @@ def replacement_observation(response, target):
     elif (not _identifier(turn, rf"{_UUID}:0:user") or response["latestUserTextOccurrenceCount"] != 1
           or response.get("latestUserTurnKey") != turn or response.get("latestUserSha256") != marker["sha256"]):
         return None
-    return {key: marker[key] for key in ("observationId", "submittedAt", "sha256", "turnKey")}
+    result = {key: marker[key] for key in ("observationId", "submittedAt", "sha256", "turnKey")}
+    if "priorTurnKey" in marker:
+        prior = marker["priorTurnKey"]
+        if not _identifier(prior, rf"{_UUID}:0:user") or (turn and turn != prior):
+            return None
+        result["priorTurnKey"] = prior
+    return result
 
 
 def unready_peer_user_hash(response, target):
@@ -155,10 +187,16 @@ class SoloSourceCapture:
         self.record["read_state"] = "RETURNED"
         values = {}
         invalid = []
+        source_fields = ()
+        count_fields = ()
+        if self.record["action"] == "start_solo_source_confirmation":
+            source_fields = (("responseSourceUserTurnKey", _TURN), ("responseSourceUserSha256", r"[0-9a-f]{64}"),
+                             ("visibleSoloProgressSha256", r"[0-9a-f]{64}"))
+            count_fields = (("responseSourceUserTextOccurrenceCount", int),)
         for key, pattern in (
             ("requestId", r"delayed-read-[0-9a-f]{24}"), ("conversationKey", _UUID),
             ("latestUserTurnKey", _TURN), ("completedLatestUserTurnKey", _TURN),
-            ("responseTurnKey", _TURN), ("latestUserSha256", r"[0-9a-f]{64}"),
+            ("responseTurnKey", _TURN), ("latestUserSha256", r"[0-9a-f]{64}"), *source_fields,
         ):
             if key not in response:
                 continue
@@ -168,13 +206,16 @@ class SoloSourceCapture:
             else:
                 invalid.append(key)
         for key, kind in (("ok", bool), ("tabId", int), ("windowId", int), ("observedAt", int),
-                          ("latestUserTextOccurrenceCount", int), ("terminal", bool)):
+                          ("latestUserTextOccurrenceCount", int), ("terminal", bool), *count_fields):
             if key in response:
                 if response[key] is None or type(response[key]) is kind:
                     values[key] = response[key]
                 else:
                     invalid.append(key)
         for key, allowed in (("observationState", ("EMPTY", "IN_PROGRESS", "TERMINAL", "NOT_APPLIED", "UNKNOWN")),
+                             ("firstSubmitReleaseReason", ("EXPIRED", "ROUTE_CHANGED", "TERMINAL", "PENDING_LIMIT",
+                               "EXTRA_USER_NODE", "TURN_CONTINUITY_CHANGED", "TEXT_UNAVAILABLE", "HASH_CONFLICT",
+                               "HASH_UNAVAILABLE", "UNSEEN_USER_REMOVED", "SECOND_SUBMIT", "PAGE_HIDDEN")),
                              ("firstSubmitObservation", ("UNARMED", "ARMED", "PROVISIONAL", "AWAITING_REPLACEMENT", "KEY_OBSERVED", "BOUND", "RELEASED"))):
             if key in response:
                 if response[key] is None or response[key] in allowed:

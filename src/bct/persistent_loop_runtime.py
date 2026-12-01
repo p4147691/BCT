@@ -12,13 +12,14 @@ import hashlib
 import hmac
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Coroutine
 
 from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
+from bct.loop_solo_origin import SoloOrigins, peer_access_denied
 from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, replacement_observation,
                                      retained_first_submit, unready_peer_user_hash)
 from bct.loop_store import LoopStateError
@@ -63,6 +64,7 @@ class PersistentLoopRuntime:
     principal: Principal
     status_provider: Callable[[], dict[str, Any]] | None
     make_executor: Callable[[str], CapabilityExecutor]
+    solo_origins: SoloOrigins = field(default_factory=SoloOrigins, repr=False, compare=False)
 
 
 class PersistentLoopCoordinator:
@@ -134,7 +136,8 @@ class PersistentLoopCoordinator:
             raise LoopContractError("LOOP_START_SOURCE_TOO_MANY_CHATS")
         return snapshot, keys
 
-    async def resolve_start_manager(self, instruction: str, *, capture=None, solo=False) -> tuple[dict, str, str]:
+    async def resolve_start_manager(self, instruction: str, *, capture=None, solo=False,
+                                    confirmation_work=None, origin=None) -> tuple[dict, str, str]:
         """Bind one live RCC user turn by exact text, independent of tab focus."""
         from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable
 
@@ -174,11 +177,15 @@ class PersistentLoopCoordinator:
                         capture.scan_event(position, "READ_UNREADY_ATTACHMENT")
                 if pinned_target is not None and target != pinned_target:
                     raise LoopContractError("LOOP_START_SOURCE_REPLACEMENT_CHANGED")
+                verify_progress = origin is not None and key == origin.target["conversation_key"]
+                if verify_progress and target != origin.target:
+                    raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
                 capture_target = capture is not None and capture.begin_read(target)
                 observed = service.latest(
                     instance_id=target["instance_id"], conversation_key=key,
                     expected_attachment=(target["session_id"], target["tab_id"], target["window_id"]),
                     **({"capture_first_submit": True} if capture_target else {}),
+                    **({"verify_solo_progress": True} if verify_progress else {}),
                 )
                 if capture_target:
                     capture.received(observed, texts)
@@ -191,6 +198,8 @@ class PersistentLoopCoordinator:
                     raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED") from None
                 raise LoopContractError("LOOP_START_SOURCE_UNAVAILABLE") from None
             if exclusion_only:
+                if peer_access_denied(observed):
+                    raise LoopContractError("LOOP_START_SOURCE_PEER_ACCESS_DENIED")
                 peer_sha = unready_peer_user_hash(observed, target)
                 if peer_sha is None:
                     raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED")
@@ -209,6 +218,8 @@ class PersistentLoopCoordinator:
             if observed is None:
                 nonmatching_observations += 1
                 return None
+            if origin and key == origin.target["conversation_key"] and not origin.witnessed(target, observed):
+                raise LoopContractError("LOOP_SOLO_ORIGIN_LINE_NOT_OBSERVED")
             marker = replacement_observation(observed, target) if solo else None
             if expected:
                 if not marker or any(marker[k] != expected[1][k] for k in ("submittedAt", "sha256", "observationId")):
@@ -252,6 +263,7 @@ class PersistentLoopCoordinator:
             # The native RCC host serves one pipe request at a time.
             matches = []
             uncertain_peer = False
+            denied_peer = False
             for position, key in enumerate(sorted(keys), start=1):
                 try:
                     match = read(key, (pinned or {}).get(key), position)
@@ -262,6 +274,8 @@ class PersistentLoopCoordinator:
                         rejections.append({"reason": str(exc), "conversation_key": key})
                     elif str(exc) == "LOOP_START_SOURCE_COMPETITOR_UNVERIFIED":
                         uncertain_peer = True
+                    elif str(exc) == "LOOP_START_SOURCE_PEER_ACCESS_DENIED":
+                        denied_peer = True
                     else:
                         raise
                 else:
@@ -269,8 +283,36 @@ class PersistentLoopCoordinator:
                         matches.append(match)
             if uncertain_peer:
                 raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED")
+            if denied_peer and not origin:
+                if confirmation_work and not rejections and len(matches) + len(waiting) == 1:
+                    if matches:
+                        route, source, turn = matches[0]
+                        sha = _rcc_submitted_text_sha256(source)
+                    else:
+                        route, marker = next(iter(waiting.values()))
+                        turn, sha = marker.get("priorTurnKey", ""), marker["sha256"]
+                    raise SoloOriginRequired(self.runtime.solo_origins.issue(confirmation_work, route, turn, sha))
+                raise LoopContractError("LOOP_START_SOURCE_COMPETITOR_UNVERIFIED")
             return matches
 
+        if origin:
+            key = origin.target["conversation_key"]
+            if key not in keys or origin.source_sha not in texts:
+                raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
+            clock = asyncio.get_running_loop()
+            deadline = clock.time() + _SOLO_REPLACEMENT_WAIT
+            while True:
+                target, observed = await asyncio.to_thread(read_exact, key, origin.target)
+                if origin.witnessed(target, observed):
+                    break
+                delay = deadline - clock.time()
+                if delay <= 0:
+                    raise LoopContractError("LOOP_SOLO_ORIGIN_LINE_NOT_OBSERVED")
+                await asyncio.sleep(min(_SOLO_REPLACEMENT_INTERVAL, delay))
+            # A competitor, attachment or visible source may have changed during rendering.
+            snapshot, keys = await self._start_roster()
+            if key not in keys:
+                raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
         matches = await asyncio.to_thread(read_candidates)
         if waiting:
             if matches or rejections or len(waiting) != 1:
@@ -307,15 +349,31 @@ class PersistentLoopCoordinator:
             raise LoopSourceError(reason, rejections, len(matches),
                                   {"submitted_sha256": list(texts), "nonmatching_observation_count": nonmatching_observations}
                                   if reason == "LOOP_START_SOURCE_NOT_FOUND" else None)
+        if origin and (matches[0][0] != origin.target or matches[0][2] != origin.turn_key
+                       or _rcc_submitted_text_sha256(matches[0][1]) != origin.source_sha):
+            raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
+        if origin:
+            target, observed = await asyncio.to_thread(read_exact, origin.target["conversation_key"], origin.target)
+            if not origin.witnessed(target, observed):
+                raise LoopContractError("LOOP_SOLO_ORIGIN_LINE_NOT_OBSERVED")
         return matches[0]
 
-    async def prepare_start(self, *, work_id, instruction, solo=False, capture_source=False):
+    async def prepare_start(self, *, work_id, instruction, solo=False, capture_source=False, origin=None):
         work = self.commands._owned_work(work_id)
         if not instruction.strip() or len(instruction.strip()) > 12000:
             raise LoopContractError("LOOP_PREPARE_INSTRUCTION_REQUIRED")
         capture = SoloSourceCapture.armed(self.runtime.bct.store.path, work_id) if capture_source else None
+        if capture and origin:
+            capture.record["action"] = "start_solo_source_confirmation"
         try:
-            manager, source, turn_key = await self.resolve_start_manager(instruction.strip(), capture=capture, solo=solo)
+            manager, source, turn_key = await self.resolve_start_manager(
+                instruction.strip(), capture=capture, solo=solo, origin=origin,
+                confirmation_work=work if solo and capture_source and not origin else None)
+        except SoloOriginRequired as pending:
+            result = {**pending.result, "work_id": work_id}
+            if capture:
+                result["source_capture"] = capture.finish(result["status"])
+            return result
         except LoopContractError as exc:
             if capture:
                 exc.source_capture = capture.finish(str(exc))
@@ -335,6 +393,8 @@ class PersistentLoopCoordinator:
                 "instruction_text": source, "source_user_turn_key": turn_key,
                 "source_user_sha256": source_sha}
         if capture:
+            if origin:
+                capture.record["origin_line_verified"] = True
             result["source_capture"] = capture.finish("PREPARED")
         return result
 
@@ -350,14 +410,26 @@ class PersistentLoopCoordinator:
         LoopTurns.validate_plan(overall_plan, conditions)
         if initial_plan is not None:
             LoopTurns.normalize_initial_plan(initial_plan, conditions)
+        confirmation = None
         if entry_context_id:
-            if not re.fullmatch(r"loop-entry-[a-f0-9]{32}", entry_context_id):
+            origin = None
+            if solo and re.fullmatch(r"loop-origin-[a-f0-9]{32}", entry_context_id):
+                origin = self.runtime.solo_origins.get(work, entry_context_id)
+            elif not re.fullmatch(r"loop-entry-[a-f0-9]{32}", entry_context_id):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
-            prepared = await self.prepare_start(work_id=work_id, instruction=instruction, solo=solo)
-            if not hmac.compare_digest(entry_context_id, prepared["entry_context_id"]):
+            prepared = await self.prepare_start(work_id=work_id, instruction=instruction, solo=solo,
+                                                origin=origin, capture_source=origin is not None)
+            if not origin and not hmac.compare_digest(entry_context_id, prepared["entry_context_id"]):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
             manager, source, turn_key = (prepared["manager"], prepared["instruction_text"],
                                          prepared["source_user_turn_key"])
+            if origin:
+                self.runtime.solo_origins.get(self.commands._owned_work(work_id), entry_context_id)
+                confirmation = {"status": "VERIFIED", "source_user_turn_key": turn_key,
+                                "source_user_sha256": prepared["source_user_sha256"],
+                                "entry_context_id": prepared["entry_context_id"]}
+                if "source_capture" in prepared:
+                    confirmation["source_capture"] = prepared["source_capture"]
         else:
             manager, source, turn_key = await self.resolve_start_manager(instruction.strip())
         if len(source) > 12000:
@@ -432,6 +504,8 @@ class PersistentLoopCoordinator:
         ), turns, self.runtime.status_provider)
         result = await asyncio.to_thread(runner.register_initial_watch, loop_id, manager)
         status = await asyncio.to_thread(turns.status, loop_id)
+        if confirmation:
+            status["source_confirmation"] = confirmation
         turn = status["turn"]
         receipt = status["receipts"].get(turn["watch_operation_id"], {})
         if turn["turn"] == 1 and turn["state"] == "WATCHING" and receipt.get("outcome") == "APPLIED":
@@ -928,6 +1002,12 @@ class PersistentLoopCoordinator:
                 "watch_state": state, "effects": "NONE_READ_ONLY"}
 
 
+class SoloOriginRequired(LoopContractError):
+    def __init__(self, result):
+        super().__init__("LOOP_SOLO_ORIGIN_CONFIRMATION_REQUIRED")
+        self.result = result
+
+
 class LoopSourceError(LoopContractError):
     def __init__(self, reason, rejections, accepted_count, hash_comparison=None):
         super().__init__(reason)
@@ -1067,7 +1147,9 @@ async def persistent_loop_command(
                     "arm", "status", "save_plan", "record_progress", "decide", "decide_continue", "decide_complete", "resume",
                 ],
                 "solo": {
-                    "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work.",
+                    "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work. "
+                               "For SOURCE_CONFIRMATION_REQUIRED show its display_line verbatim as assistant "
+                               "progress in this same response, then pass its entry_context_id to start_solo.",
                     "start": "Use action=start_solo with its entry_context_id and plan.completion_conditions. Include plan.initial_plan with plan_id, active_stage_id and stages. "
                              "Give each original requirement an ID, description, exact test_target and source_head. "
                              "Each stage needs id, depends_on, goal, work, deliverable, acceptance and requirements. "

@@ -117,6 +117,19 @@ class SoloRosterReadinessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(record["rcc"]["tabId"], 2)
                 self.assertEqual(record["scan_events"][-1], {"position": 1, "reason": UNCERTAIN})
 
+    async def test_host_denial_requests_origin_confirmation_without_selecting_a_manager(self):
+        denied = {"type":"host:result", "ok":False,
+                  "error":"Cannot access contents of the page. Extension manifest must request permission to access the respective host."}
+        for armed in (False, True):
+            result, reads, record = await self.prepare(peer_reply=denied, armed=armed)
+            self.assertEqual(reads, [FIRST, LAST])
+            self.assertEqual(result["status"], "SOURCE_CONFIRMATION_REQUIRED")
+            self.assertNotIn("manager", result)
+            self.assertNotIn("source_user_turn_key", result)
+            if armed:
+                self.assertEqual(record["scan_events"][-1]["reason"], "LOOP_START_SOURCE_PEER_ACCESS_DENIED")
+                self.assertNotIn(result["display_line"], json.dumps(record))
+
     async def test_matching_unready_peer_neither_disappears_nor_becomes_manager(self):
         for other_hash, reason in ((SOURCE_HASH, "LOOP_START_SOURCE_AMBIGUOUS"),
                                    (OTHER_HASH, "LOOP_START_SOURCE_READINESS_UNVERIFIED")):

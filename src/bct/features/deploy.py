@@ -275,6 +275,8 @@ class DeployFeature:
                 ("RCC_SOLO_PROVISIONAL_498", "rcc-guarded-install-solo-provisional-498"),
             "02923a39c6eb9f658723abc379315dea2d99d715114816f86786143b05102490":
                 ("RCC_SOLO_REPLACEMENT_499", "rcc-guarded-install-solo-replacement-499"),
+            "654fbc2da0c96ca95291b6b847b1a1fb8e8872f4d8d6bf912b89e6c66eb63dbb":
+                ("RCC_SOLO_ORIGIN_501", "rcc-guarded-install-solo-origin-501"),
         }
         if operation.endswith("-composer-rebind") and manifest_sha256 in first_submit_releases:
             directory, journal = first_submit_releases[manifest_sha256]

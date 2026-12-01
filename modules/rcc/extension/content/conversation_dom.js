@@ -207,6 +207,48 @@ function getAssistantNodes() {
 
 }
 
+// Only the selected origin-confirmation read asks for this digest. The
+// last assistant segment can already be a tool placeholder by this point.
+async function visibleSoloProgressSha256(latestUser, assistants) {
+  if (!latestUser?.isConnected) return '';
+  const markers = new Set();
+  const prose = '[data-markdown-text-style="assistant-message"],.markdown';
+  const excluded = '[inert],[hidden],[aria-hidden="true"],pre,code,details,button,[role="button"],'
+    + '[data-message-author-role="tool"],[data-message-author-role="user"],[data-user-message-bubble="true"]';
+  let segments = 0;
+  for (const unit of assistants) {
+    if (!(latestUser.compareDocumentPosition(unit) & Node.DOCUMENT_POSITION_FOLLOWING)
+        || latestUser.contains(unit) || !unit.isConnected) continue;
+    if (++segments > 24) return '';
+    const bodies = unit.matches(prose) ? [unit] : [...unit.querySelectorAll(prose)];
+    if (!bodies.length && unit.matches('[data-message-author-role="assistant"]') && !unit.childElementCount) bodies.push(unit);
+    if (bodies.length > 24) return '';
+    for (const body of bodies) {
+      if (body.closest(excluded)) continue;
+      const text = body.innerText || '';
+      if (text.length > 12000) return '';
+      const lines = new Set(RelayCore.normalizeMessageText(text).split('\n').filter(
+        line => /^BCT 시작 확인 [a-f0-9]{32}$/.test(line)));
+      if (!lines.size) continue;
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let inspected = 0;
+      for (let node; (node = walker.nextNode());) {
+        if (++inspected > 1024) return '';
+        const element = node.parentElement;
+        if (element.closest(excluded) || !element.checkVisibility?.({opacityProperty: true, visibilityProperty: true})) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (![...range.getClientRects()].some(rect => rect.width > 0 && rect.height > 0)) continue;
+        for (const line of lines) {
+          if (node.textContent.includes(line)) markers.add(line);
+        }
+      }
+    }
+    if (markers.size > 1) return '';
+  }
+  return markers.size === 1 ? newChatTextSha256([...markers][0]) : '';
+}
+
 
 function lastAssistantNode() {
 
@@ -744,6 +786,7 @@ function isSendReady() {
 // document-local observation. Never use it as an assistant-response receipt.
 let firstSubmit = null;
 let firstSubmitAttempted = false;
+let firstSubmitReleaseReason = '';
 const firstSubmitUuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const firstSubmitKey = new RegExp('^' + firstSubmitUuid + ':0:user$');
 const firstSubmitRoute = new RegExp('^/c/(' + firstSubmitUuid + ')/?$');
@@ -752,8 +795,9 @@ const submitUserSelector = '[data-user-message-bubble="true"],[data-message-auth
   + '[data-chatgpt-search-unit-key$=":user"],[data-content-search-unit-key$=":user"]';
 const submitLifecycleSelector = submitUserSelector + ',[data-talvt-turn-state],button';
 
-function forgetFirstSubmit() {
+function forgetFirstSubmit(reason) {
   if (!firstSubmit) return;
+  firstSubmitReleaseReason = reason;
   firstSubmit.observer.disconnect();
   clearTimeout(firstSubmit.timer);
   firstSubmit = null;
@@ -763,27 +807,35 @@ function forgetFirstSubmit() {
 // Its only use is continuity of the physical bubble, never source evidence.
 function observeFirstSubmitKey(record, keyed, temporary, conversation) {
   const turn = keyed.length === 1 ? messageUnitIdentity(keyed[0]) : '';
-  if (!keyed.length && record.provisional) {
-    if (record.provisional.bubble.deref()?.isConnected) return null;
-    // The optimistic wrapper was detached. Only a previously sampled hash
-    // can anchor this gap; the provisional key itself is never a turn ID.
-    record.replacement = {id: crypto.randomUUID(), prior: record.provisional};
+  const prior = record.provisional || (!record.bound && record.temporaryUnit);
+  if (!keyed.length && prior) {
+    if (prior.bubble.deref()?.isConnected) return null;
+    // A UUID-shaped first user key can already exist on the temporary URL.
+    // Keep its hash and require the very same key on the saved conversation.
+    record.replacement = {id: crypto.randomUUID(), prior};
     delete record.provisional;
+    delete record.temporaryUnit;
   }
   if (!keyed.length) return '';
-  if (record.replacement && !record.turn) {
+  if (record.replacement && !record.bound) {
     const bubbles = keyed[0].querySelectorAll('[data-user-message-bubble="true"]');
     if (!conversation || !record.replacement.sawEmpty || !firstSubmitKey.test(turn) ||
+        (record.replacement.prior.turn && record.replacement.prior.turn !== turn) ||
         bubbles.length !== 1 || record.alias?.deref()?.isConnected ||
         record.replacement.prior.bubble.deref()?.isConnected) return null;
     return turn;
   }
   if (firstSubmitKey.test(turn)) {
     if (record.turn && record.turn !== turn) return null;
+    const bubbles = keyed[0].querySelectorAll('[data-user-message-bubble="true"]');
     if (record.provisional) {
-      const bubbles = keyed[0].querySelectorAll('[data-user-message-bubble="true"]');
-      if (!conversation || bubbles.length !== 1 || bubbles[0] !== record.provisional.bubble.deref()) return null;
+      if ((!conversation && !temporary) || bubbles.length !== 1 ||
+          bubbles[0] !== record.provisional.bubble.deref()) return null;
       delete record.provisional;
+    }
+    if (temporary && bubbles.length === 1) {
+      if (record.temporaryUnit && record.temporaryUnit.bubble.deref() !== bubbles[0]) return null;
+      record.temporaryUnit ||= {turn, bubble: new WeakRef(bubbles[0])};
     }
     return turn;
   }
@@ -816,50 +868,53 @@ function sampleFirstSubmit() {
   const path = location.pathname;
   const key = firstSubmitRoute.exec(path)?.[1] || '';
   const temporary = firstSubmitTemporary.exec(path)?.[1] || '';
-  if (Date.now() >= record.expires || (record.key && key !== record.key)
+  if (Date.now() >= record.expires) return forgetFirstSubmit('EXPIRED');
+  if ((record.key && key !== record.key)
       || (!key && !temporary && (path !== '/' || record.temporary))
-      || (temporary && record.temporary && record.temporary !== temporary)
-      || document.querySelector('[data-talvt-turn-state="complete"],[data-talvt-turn-state="interrupted"],[data-talvt-turn-state="error"],[data-talvt-turn-state="failed"],[data-talvt-turn-state="cancelled"],[data-talvt-turn-state="canceled"]')
-      || (!isGenerating() && hasCompletionAction())) return forgetFirstSubmit();
+      || (temporary && record.temporary && record.temporary !== temporary)) return forgetFirstSubmit('ROUTE_CHANGED');
+  if (document.querySelector('[data-talvt-turn-state="complete"],[data-talvt-turn-state="interrupted"],[data-talvt-turn-state="error"],[data-talvt-turn-state="failed"],[data-talvt-turn-state="cancelled"],[data-talvt-turn-state="canceled"]')
+      || (!isGenerating() && hasCompletionAction())) return forgetFirstSubmit('TERMINAL');
   if (key) record.key = key;
   if (temporary) record.temporary = temporary;
-  if (record.pending.size > 24) return forgetFirstSubmit();
+  if (record.pending.size > 24) return forgetFirstSubmit('PENDING_LIMIT');
   const users = getMessageUnits('user');
   const keyed = users.filter(unit => messageUnitIdentity(unit));
   const bare = users.filter(unit => !messageUnitIdentity(unit));
-  if (bare.length > 1) return forgetFirstSubmit();
+  if (bare.length > 1) return forgetFirstSubmit('EXTRA_USER_NODE');
   if (bare.length) {
     // Recognize only the original optimistic node seen before the keyed turn.
     if (record.alias?.deref() !== bare[0]) {
-      if (record.alias || record.turn || keyed.length || key) return forgetFirstSubmit();
+      if (record.alias || record.turn || keyed.length || key) return forgetFirstSubmit('EXTRA_USER_NODE');
       record.alias = new WeakRef(bare[0]);
     }
   }
   const turn = observeFirstSubmitKey(record, keyed, temporary, key);
-  if (turn === null) return forgetFirstSubmit();
+  if (turn === null) return forgetFirstSubmit('TURN_CONTINUITY_CHANGED');
   if (record.replacement && key && !users.length) record.replacement.sawEmpty = true;
   if (turn) record.turn = turn;
   for (const unit of users) {
     record.seen.add(unit);
     unit.querySelectorAll(submitUserSelector).forEach(child => record.seen.add(child));
     const value = messageUnitText(unit, 'user');
-    if (!value || value.length > 12020) return forgetFirstSubmit();
+    if (!value || value.length > 12020) return forgetFirstSubmit('TEXT_UNAVAILABLE');
     const semantic = !!turn && unit === keyed[0];
+    const temporaryUnit = semantic ? record.temporaryUnit : null;
     const provisional = !turn && keyed.includes(unit) ? record.provisional : null;
     const bound = !!(key && semantic);
     const check = Promise.all([record.draftHashes, newChatTextSha256(value)]).then(([draft, sha]) => {
       if (record !== firstSubmit) return;
       if (!draft.includes(sha) || (semantic && record.sha && record.sha !== sha) ||
           (semantic && record.replacement && record.replacement.prior.sha !== sha)) {
-        forgetFirstSubmit();
+        forgetFirstSubmit('HASH_CONFLICT');
       } else if (provisional) {
-        if (provisional.sha && provisional.sha !== sha) forgetFirstSubmit();
+        if (provisional.sha && provisional.sha !== sha) forgetFirstSubmit('HASH_CONFLICT');
         else provisional.sha = sha;
       } else if (semantic) {
         record.sha = sha;
+        if (temporaryUnit) temporaryUnit.sha = sha;
         if (bound) record.bound = true;
       }
-    }).catch(() => { if (record === firstSubmit) forgetFirstSubmit(); });
+    }).catch(() => { if (record === firstSubmit) forgetFirstSubmit('HASH_UNAVAILABLE'); });
     record.pending.add(check);
     check.finally(() => record.pending.delete(check));
   }
@@ -877,7 +932,9 @@ function firstSubmitMutations(changes) {
       // A turn inserted and removed in the same microtask was never validated.
       const users = [...node.querySelectorAll(submitUserSelector)];
       if (node.matches(submitUserSelector)) users.push(node);
-      if (users.some(unit => !record.seen.has(unit))) return forgetFirstSubmit();
+      // Moving a wrapper within this document also queues a removal. It
+      // will be validated in its final location by the sample below.
+      if (users.some(unit => !record.seen.has(unit) && !document.contains(unit))) return forgetFirstSubmit('UNSEEN_USER_REMOVED');
       if (users.length || node.matches('button,[data-talvt-turn-state]')) relevant = true;
     }
     for (const node of change.addedNodes) {
@@ -906,7 +963,8 @@ async function firstSubmitRecovery(key) {
   if (record !== firstSubmit || record.key !== key || currentConversationKey() !== key ||
       Date.now() >= record.expires || !record.replacement.sawEmpty || !record.replacement.prior.sha) return null;
   return {conversationKey: key, observationId: record.replacement.id, submittedAt: record.at,
-    sha256: record.replacement.prior.sha, turnKey: record.bound ? record.turn : ''};
+    sha256: record.replacement.prior.sha, turnKey: record.bound ? record.turn : '',
+    ...(record.replacement.prior.turn && {priorTurnKey: record.replacement.prior.turn})};
 }
 
 async function retainedFirstSubmitSource(key) {
@@ -933,7 +991,7 @@ function observeFirstSubmitEvent(event) {
   } else if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
       || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
       || !event.target.closest('[contenteditable="true"],textarea')) return;
-  if (firstSubmit) return forgetFirstSubmit();
+  if (firstSubmit) return forgetFirstSubmit('SECOND_SUBMIT');
   if (firstSubmitAttempted || location.pathname !== '/' || getMessageUnits('user').length || getAssistantNodes().length) return;
   const editors = [...document.querySelectorAll('[contenteditable="true"]')].filter(isUsableEditor);
   if (editors.length !== 1) return;
@@ -959,8 +1017,9 @@ function observeFirstSubmitEvent(event) {
   if (!draft || draft.length > 12000) return;
   const at = Date.now();
   firstSubmitAttempted = true;
+  firstSubmitReleaseReason = '';
   const observer = new MutationObserver(firstSubmitMutations);
-  firstSubmit = {at, expires: at + 120000, observer, timer: setTimeout(forgetFirstSubmit, 120000),
+  firstSubmit = {at, expires: at + 120000, observer, timer: setTimeout(() => forgetFirstSubmit('EXPIRED'), 120000),
     pending: new Set(), seen: new WeakSet(), draftHashes: Promise.all([draft, 'BCT Control ' + draft].map(newChatTextSha256))};
   observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true,
     attributes: true, attributeFilter: ['data-chatgpt-search-unit-key', 'data-content-search-unit-key',
@@ -970,10 +1029,10 @@ function observeFirstSubmitEvent(event) {
 function installFirstSubmitObserver() {
   document.addEventListener('click', observeFirstSubmitEvent, true);
   document.addEventListener('keydown', observeFirstSubmitEvent, true);
-  window.addEventListener('pagehide', forgetFirstSubmit);
+  window.addEventListener('pagehide', () => forgetFirstSubmit('PAGE_HIDDEN'));
   window.navigation?.addEventListener('currententrychange', event => {
     if (location.pathname === '/' && event.from?.url && new URL(event.from.url).pathname !== '/') {
-      forgetFirstSubmit();
+      forgetFirstSubmit('ROUTE_CHANGED');
       firstSubmitAttempted = false;
     } else {
       sampleFirstSubmit();
