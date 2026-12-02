@@ -204,6 +204,10 @@ async def build_private_app():
             or git(room.TREE,"rev-parse","HEAD") != PIN or git(room.TREE,"status","--porcelain")):
         raise ValueError("PRIVATE_CANDIDATE_CHECKOUT_CHANGED")
     assert git(REPO,"rev-parse","HEAD")==PROJECT_PIN and not git(REPO,"status","--porcelain")
+    # These two acceptance inputs are ignored by Git in the fixture repository.
+    # A correct fixture revision alone cannot establish that the job is runnable.
+    if not all((REPO / name).is_file() for name in ("input/incoming.txt", "summary.txt")):
+        raise ValueError("PRIVATE_WEEKLY_FIXTURE_INPUT_MISSING")
     private_binding.exact_payload()
     pins = room.load("worker-pins.json")
     for module in (room, private_binding):

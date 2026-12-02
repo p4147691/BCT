@@ -104,8 +104,19 @@ class PrivateSourceWaitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "WAIT_EXPIRED"):
             self.observe(self.sample(1), token, wait)
 
-    def test_positive_first_read_still_requires_independent_core_read(self):
-        self.assertEqual(self.observe(self.sample(1))["status"], "READY")
+    def test_visible_first_read_in_other_chat_cannot_authorize_start(self):
+        pending = self.observe(self.sample(1))
+        self.assertEqual(pending["status"], "SOURCE_PENDING")
+        ticket = pending["continuation_id"]
+        self.assertIsNotNone(self.wait.pending_ticket(now_ms=self.now))
+        self.assertEqual(self.observe(self.sample(1), ticket)["status"], "SOURCE_PENDING")
+        with self.assertRaisesRegex(ValueError, "PREPARE_REQUIRED"):
+            self.wait.start_witness()
+        with self.assertRaisesRegex(ValueError, "TICKET_MISMATCH"):
+            self.observe(self.sample(1))
+        digest = hashlib.sha256(pending["display_line"].encode()).hexdigest()
+        self.assertEqual(self.observe(self.sample(1, visibleSoloProgressSha256=digest), ticket)["status"], "READY")
+        self.assertIsNone(self.wait.pending_ticket(now_ms=self.now))
         verify_candidate_read(*self.wait.start_witness(), self.sample(1))
         with self.assertRaisesRegex(ValueError, "NOT_UNIQUE"):
             verify_candidate_read(*self.wait.start_witness(), self.sample(2))

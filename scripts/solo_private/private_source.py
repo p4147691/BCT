@@ -180,7 +180,10 @@ class SourceWait:
                 if row["turn_key"] and key != row["turn_key"]:
                     raise ValueError("PRIVATE_SOURCE_CHANGED_BEFORE_CORE_READ")
                 if observed == "VISIBLE":
-                    if state == "PENDING":
+                    # The caller's chat is not a trusted field of the stdio request.
+                    # A token returned to another conversation cannot make this line
+                    # appear after the reserved user turn in the selected pane.
+                    if state in {"NEW", "PENDING"}:
                         marker = reply.get("visibleSoloProgressSha256")
                         expected = _rcc_submitted_text_sha256(row["marker"])
                         if marker and marker != expected:
