@@ -43,8 +43,14 @@ SETUP = """
   Object.assign(window,{activations:0, originalClicks:0, pickerClicks:0, verifiedId:null});
   send.onclick=()=>{
     if (!window.originalClicks++) {
-      history.replaceState({},'','/c/'+key);ed.replaceChildren();
-      bubble(origin,original,kind==='plain'?null:id,app);
+      const initial = kind==='key-before-route' ? '/c/local-chatgpt%3A'+key : '/c/'+key;
+      history.replaceState({},'',initial);ed.replaceChildren();
+      const renderedId = kind==='plain' ? null : kind==='wrong-source-app' ? 'asdk_app_'+'a'.repeat(32) : id;
+      const unit = bubble(origin,kind==='wrong-source-text' ? 'Another report' : original,renderedId,app);
+      if (['late-key','expired-before-key','left-before-key'].includes(kind)) {
+        unit.removeAttribute('data-content-search-unit-key');
+        window.publishFirstTurnKey=()=>unit.setAttribute('data-content-search-unit-key',origin);
+      }
       return;
     }
     ++window.activations;
@@ -81,6 +87,8 @@ def run(browser, case):
         page = context.new_page()
         page.route("https://chatgpt.com/**", lambda r: r.fulfill(body=HOME, content_type="text/html"))
         page.goto("https://chatgpt.com/")
+        if case in {"approval-wait", "expired-before-key"}:
+            page.clock.install()
         for file in ("relay_core.js", "content/conversation_dom.js", "content/simple_relay_executor.js"):
             page.add_script_tag(path=ROOT / file)
         key = str(uuid.uuid4())
@@ -89,7 +97,23 @@ def run(browser, case):
         page.evaluate(SETUP, dict(key=key, origin=origin, operation=operation, original=ORIGINAL,
                                   app=APP, id=APP_ID, kind=case))
         page.locator("[data-testid=send-button]").click()
-        page.evaluate("() => bindSoloComposerApp(currentConversationKey(),getMessageUnits('user'))")
+        binding = "() => sessionStorage.getItem('rcc.soloAppBinding.v1') !== null"
+        if case == "key-before-route":
+            assert not page.evaluate(binding)
+            page.evaluate("p=>history.replaceState({},'',p)", "/c/" + key)
+        if case in {"late-key", "expired-before-key", "left-before-key"}:
+            assert not page.evaluate(binding)
+            if case == "expired-before-key":
+                page.clock.fast_forward(121_000)
+            if case == "left-before-key":
+                page.evaluate("p=>history.pushState({},'',p)", "/c/" + str(uuid.uuid4()))
+                page.evaluate("p=>history.pushState({},'',p)", "/c/" + key)
+            page.evaluate("publishFirstTurnKey()")
+        if case not in {"plain", "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text"}:
+            page.wait_for_function(binding, timeout=3000)
+        if case == "approval-wait":
+            # No command or test helper binds the app during the consent wait.
+            page.clock.fast_forward(795_000)
         if case == "duplicate":
             page.evaluate("duplicateOriginal()")
         if case == "changed-draft":
@@ -105,12 +129,13 @@ def run(browser, case):
         if case == "wrong-hash":
             args["soloWakeOrigin"]["sha256"] = "f" * 64
         reply = page.evaluate("a=>executeSimpleRelayV0(a)", args)
-        if case == "ok":
+        should_send = case in {"ok", "approval-wait", "late-key", "key-before-route"}
+        if should_send:
             again = page.evaluate("a=>executeSimpleRelayV0(a)", args)
             assert again.get("replayed") and again.get("submitted"), again
         observed = page.evaluate("()=>({clicks:activations,picker:pickerClicks,id:verifiedId})")
-        assert observed["clicks"] == (1 if case == "ok" else 0), (case, reply, observed)
-        if case == "ok":
+        assert observed["clicks"] == (1 if should_send else 0), (case, reply, observed)
+        if should_send:
             assert reply.get("submitted") is True and observed["id"] == APP_ID, (reply, observed)
         else:
             assert reply["effectState"] == "NOT_APPLIED", (case, reply, observed)
@@ -128,8 +153,10 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=opts.chromium, headless=True)
         try:
-            rows = [run(browser, case) for case in ("ok", "plain", "wrong-option", "ambiguous",
-                    "duplicate", "other-room", "other-turn", "wrong-hash", "changed-draft", "removed-at-click")]
+            rows = [run(browser, case) for case in ("ok", "approval-wait", "late-key", "key-before-route",
+                    "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text", "plain",
+                    "wrong-option", "ambiguous", "duplicate", "other-room", "other-turn",
+                    "wrong-hash", "changed-draft", "removed-at-click")]
         finally:
             browser.close()
     with opts.receipts.open("x", encoding="utf-8") as stream:

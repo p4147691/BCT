@@ -1046,7 +1046,7 @@ function observeFirstSubmitEvent(event) {
   } else if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
       || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
       || !event.target.closest('[contenteditable="true"],textarea')) return;
-  if (typeof resetPendingSoloApp === 'function') resetPendingSoloApp();
+  if (typeof onTrustedSoloComposerSubmit === 'function') onTrustedSoloComposerSubmit(event);
   if (firstSubmit) return forgetFirstSubmit('SECOND_SUBMIT');
   if (firstSubmitAttempted || location.pathname !== '/') return;
   const root = conversationMessageRoot();

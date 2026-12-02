@@ -594,7 +594,55 @@ const soloAppLink = /^app:\/\/(asdk_app_[a-f0-9]{32})$/;
 let pendingSoloComposerApp = null;
 
 function resetPendingSoloApp() {
+  if (pendingSoloComposerApp) {
+    pendingSoloComposerApp.observer.disconnect();
+    clearTimeout(pendingSoloComposerApp.timer);
+  }
   pendingSoloComposerApp = null;
+}
+
+function onTrustedSoloComposerSubmit(event) {
+  resetPendingSoloApp();
+  const key = currentConversationKey();
+  if (!key) return;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(soloAppBindingKey));
+    if (saved?.key !== key) return;
+    const editor = getEditor();
+    if (!editor?.textContent.trim()) return;
+    const form = editor.closest('form');
+    const fromComposer = event.type === 'keydown' ? editor.contains(event.target)
+      : form && (form.contains(event.target) || event.target.closest('button')?.form === form);
+    // A second manual submission supersedes the sole original. RCC's own wake
+    // click is not a trusted user submission and never enters this handler.
+    if (fromComposer) sessionStorage.removeItem(soloAppBindingKey);
+  } catch (_) {}
+}
+
+// The first Core read can come after the user has spent minutes on approval.
+// Bind while the trusted submit and the rendered first turn can still be compared.
+async function samplePendingSoloApp() {
+  const app = pendingSoloComposerApp;
+  if (!app?.key) return;
+  if (Date.now() >= app.expires) return resetPendingSoloApp();
+  if (app.checking) {
+    app.recheck = true;
+    return;
+  }
+  app.checking = true;
+  try {
+    do {
+      app.recheck = false;
+      const root = conversationMessageRoot();
+      if (root && currentConversationKey() === app.key) {
+        await bindSoloComposerApp(app.key, getMessageUnits('user', root));
+      }
+    } while (app === pendingSoloComposerApp && app.recheck);
+  } catch (_) {
+    // Leave unverified input pending for the next render within the same deadline.
+  } finally {
+    app.checking = false;
+  }
 }
 
 function observeSoloAppRoute() {
@@ -606,6 +654,7 @@ function observeSoloAppRoute() {
     resetPendingSoloApp();
   } else if (route) {
     app.key = route;
+    void samplePendingSoloApp();
   }
 }
 
@@ -623,15 +672,35 @@ function soloEditorApp(editor) {
 }
 
 function rememberSoloComposerApp(editor) {
-  pendingSoloComposerApp = null;
+  resetPendingSoloApp();
   const clone = editor.cloneNode(true);
   const app = soloEditorApp(clone);
   if (!app || classifyNewChatSurface().kind !== 'GENERAL_CHAT') return;
   app.chip.remove();
   const body = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
   if (!body || body.length > 12000) return;
-  pendingSoloComposerApp = {id: app.id, name: app.name, digest: newChatTextSha256(body),
-    expires: Date.now() + 120000};
+  const observer = new MutationObserver(changes => {
+    if (!pendingSoloComposerApp?.key) return;
+    const affectsUser = changes.some(change => {
+      const target = change.target instanceof Element ? change.target : change.target.parentElement;
+      if (target?.closest(submitUserSelector)) return true;
+      if (change.type === 'attributes') return !!target?.querySelector(submitUserSelector);
+      return [...change.addedNodes, ...change.removedNodes].some(node => node instanceof Element
+        && (node.matches(submitUserSelector) || node.querySelector(submitUserSelector)));
+    });
+    if (affectsUser) void samplePendingSoloApp();
+  });
+  const lifetime = 120000;
+  const pending = {id: app.id, name: app.name, digest: newChatTextSha256(body),
+    expires: Date.now() + lifetime, observer};
+  pendingSoloComposerApp = pending;
+  pending.timer = setTimeout(() => {
+    if (pendingSoloComposerApp === pending) resetPendingSoloApp();
+  }, lifetime);
+  observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true,
+    attributes: true, attributeFilter: ['data-content-search-unit-key', 'data-chatgpt-search-unit-key',
+      'data-user-message-bubble', 'data-message-author-role', 'data-prompt-link-href', 'href',
+      'hidden', 'aria-hidden', 'class', 'style']});
 }
 
 function soloWakeRenderedBody(turn, app) {
@@ -656,16 +725,20 @@ async function bindSoloComposerApp(key, users) {
   if (!firstSubmitKey.test(turnKey)) return;
   const body = soloWakeRenderedBody(unit, app);
   if (!body) return;
+  const renderedText = messageUnitText(unit, 'user');
   const [sha256, rendered, draft] = await Promise.all([
-    newChatTextSha256(body), newChatTextSha256(messageUnitText(unit, 'user')), app.digest]);
-  if (app !== pendingSoloComposerApp || sha256 !== draft || currentConversationKey() !== key) return;
+    newChatTextSha256(body), newChatTextSha256(renderedText), app.digest]);
+  if (app !== pendingSoloComposerApp || Date.now() >= app.expires || sha256 !== draft
+      || currentConversationKey() !== key) return;
   const root = conversationMessageRoot();
   const current = root && getMessageUnits('user', root);
-  if (!current || current.length !== 1 || current[0] !== unit || conflictingPaneSource(root, unit)) return;
+  if (!current || current.length !== 1 || current[0] !== unit || conflictingPaneSource(root, unit)
+      || messageUnitIdentity(unit) !== turnKey || soloWakeRenderedBody(unit, app) !== body
+      || messageUnitText(unit, 'user') !== renderedText) return;
   try {
     sessionStorage.setItem(soloAppBindingKey, JSON.stringify({
       key, turnKey, sha256, rendered, id: app.id, name: app.name}));
-    pendingSoloComposerApp = null;
+    resetPendingSoloApp();
   } catch (_) {}
 }
 
