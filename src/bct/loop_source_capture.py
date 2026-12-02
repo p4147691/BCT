@@ -9,7 +9,7 @@ import time
 import uuid
 
 from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable, observation_error_code
-from bct.loop_solo_origin import peer_access_denied
+from bct.loop_solo_origin import peer_access_denied, retained_first_submit
 from bct.trace_timing import TRACE_ID
 
 
@@ -85,24 +85,6 @@ def terminal_after_segments(reply, count, baseline_sha, observed_at):
             and type(reply.get("observedAt")) is int and reply["observedAt"] > observed_at
             and _identifier(reply.get("responseTurnKey"), _UUID) and _identifier(reply.get("responseSha256"), r"[a-f0-9]{64}")
             and reply["responseSha256"] != baseline_sha)
-
-
-def retained_first_submit(response, conversation_key):
-    """Supplement an explicitly empty, current DOM read. Never override conflicting evidence."""
-    proof = response.get("firstSubmitSource")
-    now = response.get("observedAt")
-    if (not isinstance(proof, dict) or response.get("ok") is not True
-            or response.get("conversationKey") != conversation_key or proof.get("conversationKey") != conversation_key
-            or response.get("terminal") is not False or response.get("observationState") not in ("IN_PROGRESS", "EMPTY")
-            or response.get("latestUserTurnKey") != "" or response.get("latestUserSha256") != ""
-            or response.get("completedLatestUserTurnKey") != ""
-            or type(response.get("latestUserTextOccurrenceCount")) is not int or response["latestUserTextOccurrenceCount"] != 0
-            or not _identifier(proof.get("turnKey"), rf"{_UUID}:0:user")
-            or not _identifier(proof.get("sha256"), r"[a-f0-9]{64}")
-            or type(now) is not int or type(proof.get("submittedAt")) is not int
-            or not 0 <= now - proof["submittedAt"] < 120000):
-        return None
-    return {key: proof[key] for key in ("conversationKey", "turnKey", "sha256", "submittedAt")}
 
 
 def replacement_observation(response, target):

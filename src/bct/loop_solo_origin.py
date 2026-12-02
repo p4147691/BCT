@@ -23,6 +23,32 @@ def peer_access_denied(reply):
             and re.fullmatch(r"delayed-read-[0-9a-f]{24}", str(reply.get("requestId"))) is not None)
 
 
+def retained_first_submit(response, conversation_key):
+    """Validate the native first submission against the raw, same-conversation RCC read."""
+    proof = response.get("firstSubmitSource")
+    now = response.get("observedAt")
+    count = response.get("latestUserTextOccurrenceCount")
+    if (not isinstance(proof, dict) or response.get("ok") is not True
+            or not isinstance(conversation_key, str) or not re.fullmatch(_UUID, conversation_key)
+            or response.get("conversationKey") != conversation_key or proof.get("conversationKey") != conversation_key
+            or response.get("terminal") is not False or response.get("observationState") not in ("IN_PROGRESS", "EMPTY")
+            or response.get("latestUserTurnKey") != "" or response.get("completedLatestUserTurnKey") != ""
+            or type(count) is not int or not isinstance(proof.get("turnKey"), str)
+            or not re.fullmatch(rf"{_UUID}:0:user", proof["turnKey"])
+            or not isinstance(proof.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", proof["sha256"])
+            or type(now) is not int or type(proof.get("submittedAt")) is not int
+            or not 0 <= now - proof["submittedAt"] < _LIFETIME_MS):
+        return None
+    result = {key: proof[key] for key in ("conversationKey", "turnKey", "sha256", "submittedAt")}
+    if count == 0 and response.get("latestUserSha256") == "" and "kind" not in proof:
+        return result
+    if (count == 1 and response.get("latestUserSha256") == proof["sha256"]
+            and proof.get("kind") == "BOUND_ALIAS" and type(proof.get("responseSourceIsAlias")) is bool
+            and response.get("firstSubmitObservation", "BOUND") == "BOUND"):
+        return {**result, "kind": "BOUND_ALIAS", "responseSourceIsAlias": proof["responseSourceIsAlias"]}
+    return None
+
+
 @dataclass(frozen=True)
 class SoloOrigin:
     work_identity: tuple
@@ -51,14 +77,24 @@ class SoloOrigin:
         count = reply.get("latestUserTextOccurrenceCount")
         if type(count) is int and count == 0 and reply.get("latestUserTurnKey") == "" and reply.get("latestUserSha256") == "":
             return False
-        if (type(count) is not int or count != 1 or reply.get("latestUserTurnKey") != self.turn_key
+        latest_key = reply.get("latestUserTurnKey")
+        response_key = reply.get("responseSourceUserTurnKey")
+        if latest_key == "":
+            proof = retained_first_submit(reply, target["conversation_key"])
+            if (proof and proof.get("kind") == "BOUND_ALIAS"
+                    and (proof["turnKey"], proof["sha256"]) == (self.turn_key, self.source_sha)):
+                latest_key = self.turn_key
+                if response_key != "" or not proof["responseSourceIsAlias"]:
+                    return False
+                response_key = self.turn_key
+        if (type(count) is not int or count != 1 or latest_key != self.turn_key
                 or reply.get("latestUserSha256") != self.source_sha):
             raise LoopContractError("LOOP_SOLO_ORIGIN_CHANGED")
         # The marker must be in the ongoing assistant output on this exact
         # user turn; tool arguments, the user bubble and other pages do not count.
         response_count = reply.get("responseSourceUserTextOccurrenceCount")
         return (reply["observationState"] == "IN_PROGRESS"
-                and reply.get("responseSourceUserTurnKey") == self.turn_key
+                and response_key == self.turn_key
                 and reply.get("responseSourceUserSha256") == self.source_sha
                 and type(response_count) is int and response_count == 1
                 and re.fullmatch(_UUID, str(reply.get("responseTurnKey"))) is not None

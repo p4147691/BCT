@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 from playwright.async_api import async_playwright
 from bct.core.models import Work
 from bct.core.store import Store
+from bct.loop_solo_origin import SoloOrigins
 from bct.mcp_server import build_mcp
 from test_loop_self_dispatch import snapshot
 
@@ -60,6 +61,8 @@ CASES = ("click", "enter", "chip_rendered", "wrong_chip", "typed_label", "synthe
          "native_provisional_replaced", "native_provisional_duplicate", "native_provisional_wrong_text",
          "native_provisional_changed", "native_provisional_later_turn", "native_provisional_route_change",
          "native_provisional_no_alias", "native_provisional_extra_bubble")
+ALIAS_CASES = ("native_alias_only", "native_alias_replaced", "native_alias_changed",
+               "native_alias_second_submit", "native_alias_two_turns", "native_alias_foreign_route")
 GAP_CASES = ("match", "duplicate", "other_text", "later_turn", "second_submit", "route_change", "terminal", "expired")
 UUID_GAPS = ("match", "different_key", "duplicate", "other_text")
 TERMINAL_PROBES = {
@@ -320,10 +323,34 @@ async def run_case(browser, name, *, verify_capture=True):
             await page.clock.set_fixed_time(int(time.time() * 1000) + 121000)
         if name == "terminal":
             await page.evaluate("actual.dataset.talvtTurnState = 'complete'")
-        await page.evaluate("main.replaceChildren()")
+        if name in ALIAS_CASES:
+            trace.append(await trace_retention(page, "saved_first_key"))
+            await page.evaluate("actual.remove()")
+            if name == "native_alias_replaced":
+                await page.evaluate("original.replaceWith(original.cloneNode(true))")
+            if name == "native_alias_changed":
+                await page.evaluate("original.textContent = 'Another instruction.'")
+            if name in ("native_alias_second_submit", "native_alias_two_turns"):
+                await button.click()
+                if name == "native_alias_two_turns":
+                    await page.evaluate("id => {original.remove(); main.append(actual); keyed(id + ':0:user')}",
+                                        str(uuid.uuid4()))
+            if name == "native_alias_foreign_route":
+                conversation = str(uuid.uuid4())
+                await page.evaluate("id => history.replaceState(null,'','/c/'+id)", conversation)
+            await page.evaluate("""id => {
+                const section = document.createElement('section'), assistant = document.createElement('div');
+                section.dataset.turnKey = id;
+                assistant.dataset.messageAuthorRole = 'assistant';
+                const prose = document.createElement('p'); prose.className = 'markdown';
+                prose.textContent = 'Preparing the report'; assistant.append(prose);
+                section.append(assistant); main.append(section);
+            }""", user)
+        else:
+            await page.evaluate("main.replaceChildren()")
         if gap in TERMINAL_PROBES:
             await terminal_signal_during_gap(page, gap, key)
-        trace.append(await trace_retention(page, "user_absent_at_read"))
+        trace.append(await trace_retention(page, "at_read"))
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "state.sqlite")
             work_id = "first-submit-check"
@@ -357,6 +384,22 @@ async def run_case(browser, name, *, verify_capture=True):
                 result = (await server.call_tool("bct_loop_recipe", dict(action="prepare_solo", work_id=work_id,
                     instruction_text="Wrong instruction" if name == "wrong_instruction" else PROMPT))).structured_content
             receipt = json.loads((capture / (result["source_capture"]["receipt_id"] + ".json")).read_text())
+            if name in ALIAS_CASES:
+                if name == "native_alias_only" and receipt["outcome"] == "PREPARED":
+                    assert result["source_user_turn_key"] == key
+                    route = dict(**target, conversation_key=conversation)
+                    work = store.get_work(work_id)
+                    origins = SoloOrigins()
+                    challenge = origins.issue(work, route, key, receipt["rcc"]["latestUserSha256"])
+                    await page.locator(".markdown").evaluate("(el, line) => {el.textContent = line}", challenge["display_line"])
+                    reply = await page.evaluate("args => getLatestAssistantMessage(args)", dict(
+                        instanceId=target["instance_id"], sessionId=target["session_id"], tabId=2, windowId=3,
+                        conversationKey=conversation, verifySoloProgress=True))
+                    origin = origins.get(work, challenge["entry_context_id"])
+                    envelope = dict(reply, type="host:result", requestId="delayed-read-" + uuid.uuid4().hex[:24])
+                    assert "firstSubmitObservation" not in reply
+                    receipt["visible_confirmation_witnessed"] = origin.witnessed(route, envelope)
+                return dict(case=name, trace=trace, **receipt)
             if TERMINAL_PROBES.get(gap):
                 assert calls == [0] and receipt["outcome"] == "LOOP_START_SOURCE_NOT_FOUND", (name, receipt)
                 assert receipt["rcc"]["firstSubmitReleaseReason"] == TERMINAL_PROBES[gap]
@@ -410,12 +453,30 @@ async def main(options):
         try:
             cases = (*CASES, *("native_provisional_gap_" + suffix for suffix in GAP_CASES),
                      *("native_uuid_gap_" + suffix for suffix in (*UUID_GAPS, *TERMINAL_PROBES)))
-            rows = [await run_case(browser, name) for name in cases]
+            rows = [await run_case(browser, name) for name in (*cases, *ALIAS_CASES)]
+            for row in rows:
+                if row["case"] in ALIAS_CASES:
+                    check_alias_case(row)
             with options.receipts.open("x", encoding="utf-8") as stream:
                 json.dump(dict(chromium=browser.version, cases=rows), stream, indent=2)
             print(f"{len(rows)} isolated browser and prepare_solo checks passed.")
         finally:
             await browser.close()
+
+
+def check_alias_case(row):
+    raw = row["rcc"]
+    assert row["trace"][-2]["bound"], row["case"]
+    if row["case"] == "native_alias_only":
+        assert raw["latestUserTurnKey"] == "" and raw["latestUserTextOccurrenceCount"] == 1
+        assert row["submitted_hash_matches"] and raw["firstSubmitObservation"] == "BOUND"
+        assert row["outcome"] == "PREPARED" and row["first_submit_proof_state"] == "ACCEPTED", row
+        assert raw["firstSubmitSource"]["kind"] == "BOUND_ALIAS"
+        assert raw["firstSubmitSource"]["turnKey"].endswith(":0:user")
+        assert raw["observationState"] == "IN_PROGRESS" and row["visible_confirmation_witnessed"]
+    else:
+        assert row["outcome"].startswith("LOOP_START_SOURCE_") and "firstSubmitSource" not in raw, row
+        assert raw["latestUserTextOccurrenceCount"] == (2 if row["case"] == "native_alias_two_turns" else 1)
 
 
 if __name__ == "__main__":

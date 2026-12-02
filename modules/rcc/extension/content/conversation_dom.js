@@ -958,14 +958,19 @@ async function firstSubmitRecovery(key) {
     ...(record.replacement.prior.turn && {priorTurnKey: record.replacement.prior.turn})};
 }
 
-async function retainedFirstSubmitSource(key) {
+async function retainedFirstSubmitSource(key, latestUser, userSha, responseUser) {
   const record = firstSubmit;
   if (!record) return null;
   sampleFirstSubmit();
   while (record === firstSubmit && record.pending.size) await Promise.all([...record.pending]);
   if (record !== firstSubmit || !record.bound || record.key !== key
       || currentConversationKey() !== key || Date.now() >= record.expires) return null;
-  return {conversationKey: key, turnKey: record.turn, sha256: record.sha, submittedAt: record.at};
+  const proof = {conversationKey: key, turnKey: record.turn, sha256: record.sha, submittedAt: record.at};
+  if (!latestUser) return proof;
+  const current = getMessageUnits('user');
+  if (current.length !== 1 || current[0] !== latestUser || record.alias?.deref() !== latestUser
+      || messageUnitIdentity(latestUser) || userSha !== record.sha) return null;
+  return {...proof, kind: 'BOUND_ALIAS', responseSourceIsAlias: responseUser === latestUser};
 }
 
 function observeFirstSubmitEvent(event) {

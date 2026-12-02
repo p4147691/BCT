@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from bct.core.models import Work
 from bct.loop_recipe_contracts import LoopContractError
-from bct.loop_solo_origin import SoloOrigins, peer_access_denied
+from bct.loop_solo_origin import SoloOrigins, peer_access_denied, retained_first_submit
 
 
 class SoloOriginTests(unittest.TestCase):
@@ -69,6 +69,27 @@ class SoloOriginTests(unittest.TestCase):
                 self.origin.witnessed(self.target, {**self.reply, **change})
         with self.assertRaisesRegex(LoopContractError, "ORIGIN_CHANGED"):
             self.origin.witnessed({**self.target,"session_id":"c"*32}, self.reply)
+
+    def test_bound_keyless_first_submit_requires_its_exact_visible_reply(self):
+        proof = dict(kind="BOUND_ALIAS", conversationKey=self.chat, turnKey=self.turn, sha256="d"*64,
+                     submittedAt=self.origin.issued_ms - 20, responseSourceIsAlias=True)
+        reply = {**self.reply, "latestUserTurnKey": "", "responseSourceUserTurnKey": "", "firstSubmitSource": proof}
+        self.assertTrue(self.origin.witnessed(self.target, reply))
+        for change in (dict(visibleSoloProgressSha256=""), dict(responseSourceUserSha256="e"*64),
+                       dict(responseSourceUserTextOccurrenceCount=2), dict(responseSourceUserTurnKey=self.turn),
+                       dict(firstSubmitSource={**proof, "responseSourceIsAlias": False})):
+            with self.subTest(change=list(change)):
+                self.assertFalse(self.origin.witnessed(self.target, {**reply, **change}))
+        for change in (dict(latestUserTextOccurrenceCount=2), dict(latestUserTextOccurrenceCount=True),
+                       dict(latestUserSha256="e"*64), dict(firstSubmitObservation="RELEASED"), dict(terminal=True),
+                       dict(firstSubmitSource={**proof, "kind": "OTHER"}),
+                       dict(firstSubmitSource={**proof, "conversationKey": self.chat[::-1]}),
+                       dict(firstSubmitSource={**proof, "submittedAt": self.origin.issued_ms - 120000}),
+                       dict(firstSubmitSource={k:v for k,v in proof.items() if k != "kind"})):
+            with self.subTest(change=list(change)):
+                self.assertIsNone(retained_first_submit({**reply, **change}, self.chat))
+                with self.assertRaisesRegex(LoopContractError, "ORIGIN_CHANGED"):
+                    self.origin.witnessed(self.target, {**reply, **change})
 
     def test_two_pending_calls_cannot_use_each_others_progress(self):
         other = self.origins.issue(self.work, self.target, self.turn, "d"*64)

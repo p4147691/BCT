@@ -238,6 +238,15 @@ cannot become the Manager. A competing first-submit proof or an inconclusive
 read keeps the source unverified. Core scans the other candidates before
 returning `LOOP_START_SOURCE_COMPETITOR_UNVERIFIED`.
 
+When the read contains a single keyless user element, RCC can attach a
+`firstSubmitSource` of kind `BOUND_ALIAS`. The element must be the same
+DOM node observed at the trusted first submission. RCC must already have
+bound a durable first-user key and the same rendered hash on this saved
+conversation. The receipt preserves the raw empty key, hash and count.
+A visible confirmation on that element also requires RCC to attest that
+the assistant followed the same node. A second submit, a new element, a
+changed conversation or an expired first submission invalidates the proof.
+
 Chrome can explicitly deny content access to an unready peer. When every other
 peer is accounted for and one eligible instruction has a unique first-turn UUID
 or a pending replacement bound to that UUID and its hash, public `prepare_solo`

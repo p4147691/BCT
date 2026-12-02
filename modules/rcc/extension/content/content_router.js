@@ -415,8 +415,10 @@ if (message.type === 'relay:readLatestAssistant') {
       && turnCompletionState(latestTurn) === 'complete'
       && !generating && composerReady && !turnGenerationInterrupted(latestTurn)
       && !turnIsGenerating(latestTurn) && !connectionProblem().disconnected);
-    const firstSubmitSource = !terminal && !latestUserUnit && typeof retainedFirstSubmitSource === 'function'
-      ? await retainedFirstSubmitSource(actualConversationKey) : null;
+    const mayUseFirstSubmit = !latestUserTurnKey && (!latestUserUnit ||
+      (userUnits.length === 1 && latestUserTextOccurrenceCount === 1));
+    const firstSubmitSource = !terminal && mayUseFirstSubmit && typeof retainedFirstSubmitSource === 'function'
+      ? await retainedFirstSubmitSource(actualConversationKey, latestUserUnit, latestUserSha256, sourceUserUnit) : null;
     const recovery = !terminal && typeof firstSubmitRecovery === 'function'
       ? await firstSubmitRecovery(actualConversationKey) : null;
     // A replacement may bind during the async hashes above. An empty DOM
