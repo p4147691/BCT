@@ -82,8 +82,31 @@ _GENERAL_TOOLS = (
     "bct_check_node", "bct_recheck_node", "bct_pause_node", "bct_replace_node", "bct_reset_node",
     "bct_work_create", "bct_operation_get",
 )
+_TEST_ARGUMENTS = Annotated[dict[str, Any], Field(json_schema_extra={
+    "anyOf": [
+        {
+            "title": "Run a test",
+            "required": ["kind", "cwd", "targets"],
+            "properties": {
+                "kind": {"enum": ["unittest", "py_compile"]},
+                "cwd": {"type": "string", "description": "Working directory inside the selected Work."},
+                "targets": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 64,
+                            "description": "Dotted unittest selectors or Python source paths for py_compile."},
+            },
+        },
+        {
+            "title": "Run a verification recipe",
+            "required": ["operation"], "properties": {"operation": {"const": "verify"}},
+            "anyOf": [{"required": ["steps"]}, {"required": ["recipe_id", "recipe_version", "inputs"]}],
+        },
+    ]
+})]
+
 _CAPABILITY_USAGE = {
-    "test": "Run existing py_compile/unittest checks. Cached catalogues can submit a bounded verification recipe using arguments.operation=verify plus steps; each child is checked against the authenticated principal and current policy.",
+    "test": ("For a unittest, set arguments.kind to unittest, arguments.cwd to the project directory "
+             "and arguments.targets to a list of dotted test selectors. For py_compile, use Python file paths. "
+             "Cached catalogues can submit a bounded recipe using arguments.operation=verify with steps "
+             "or a versioned recipe. Each child uses the authenticated principal and current policy."),
     "verify": "Run up to 8 read metadata, test, or github_pr_status steps, or a fixed versioned recipe. Each step is durably journaled and authorized against the authenticated principal and current policy. Background operation; retrieve receipt and step_journal with bct_operation_get(wait_seconds=25). No file bodies or test output are persisted.",
     "github_pr_status": "Exact expected_head and required_checks required. Optional wait_seconds (0..300) waits server-side; positive waits run in background. Retrieve receipt with bct_operation_get.",
     "github_run_watch": "Register one exact Actions run for a detached, advisory-only Inbox completion. It never merges, pushes, deploys, or changes Work state; retrieve terminal results with bct_inbox_get.",
@@ -1388,6 +1411,9 @@ def build_mcp(
 
         execute.__name__ = public_tool_name(capability)
         execute.__doc__ = f"Execute the registered BCT {capability!r} capability."
+        if capability == "test":
+            # The same executor handles direct tests and the cached verification spelling.
+            execute.__annotations__["arguments"] = _TEST_ARGUMENTS
         return execute
 
     recipe_runtime = ChainRecipeRuntime(

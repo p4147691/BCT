@@ -184,6 +184,12 @@ class MCPIntegrationTests(unittest.TestCase):
                     self.assertEqual("BCT", initialized.server_info.name)
                     catalogue = await session.list_tools()
                     names = {tool.name for tool in catalogue.tools}
+                    test_tool = next(tool for tool in catalogue.tools if tool.name == "bct_test")
+                    direct, cached = test_tool.input_schema["properties"]["arguments"]["anyOf"]
+                    self.assertEqual(set(direct["required"]), {"kind", "cwd", "targets"})
+                    self.assertEqual(direct["properties"]["targets"]["items"], {"type": "string"})
+                    self.assertIn("unittest", direct["properties"]["kind"]["enum"])
+                    self.assertEqual(cached["properties"]["operation"]["const"], "verify")
                     relay_description = next(tool.description for tool in catalogue.tools
                                              if tool.name == "bct_browser")
                     self.assertIn("bct_rcc_command_catalog", relay_description)

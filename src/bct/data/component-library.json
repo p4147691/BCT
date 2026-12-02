@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "1b123d30463581a50b164eb8638daf9dcc66bb513725bd8af9128deb70f23537",
+  "source_fingerprint": "fd29b26c97267dddaf1fcd8e960641c7fef644640a061888ad237ae6194ba56a",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
     "docs/component-library.v1.json": "9b32ea021e7920dcb733c2ed5432f125ac2f412fabbaf540199dc0c2662f5c86",
@@ -58,9 +58,9 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "b3473001bb7140109ed098b6727e0c09f598428ebcebd39aa677a4123d070770",
+    "src/bct/loop_turns.py": "d217a65dcdb1e43cf7e47566ef2743950c74510bdddc0a33a223d50d83ef1a85",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
-    "src/bct/mcp_server.py": "a1f613c2dde5f73d645a17b5ba7fb0e9a7c47b5b2b37a40c851ed6dbe99d439b",
+    "src/bct/mcp_server.py": "cff4030e991b57cf9f518a0b65975422906916d20d7288fc15f0f0c3501f695c",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "c0aa0f7a886e34fb01f5ff59ac81a2784def0923e4c062fe8b4a843a87c288c1",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",

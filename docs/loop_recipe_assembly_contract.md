@@ -205,8 +205,10 @@ overrides are not supported for solo. Existing supervised runs are unchanged.
 
 The Manager remains the only member of the Loop project. Save each completion
 condition with a description, its exact unittest selector in 'test_target',
-and the full commit SHA in 'source_head'. Run each selector through 'bct_test'
-from the clean repository root, and supply the fresh receipts in
+and the full commit SHA in 'source_head'. Pass 'work_id' and 'operation_id'
+to 'bct_test'. Set 'arguments.kind' to 'unittest', 'arguments.cwd' to the
+clean repository root and 'arguments.targets' to a one-item list containing
+the condition's 'test_target'. Check the measured commit in the receipt and supply the fresh receipts in
 'operation_refs'. A completion receipt includes the executed test source paths
 and the commit whose Git blobs match those files. The stored decision links every condition to the receipt
 that verified it. Existing text-only conditions can still be read and used

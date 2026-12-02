@@ -369,6 +369,8 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                                  started["turn"]["watch_operation_id"])
                 if connector:
                     lid = started["objective"]["loop_id"]
+                    for field in ("plan.stage_evidence", "arguments.kind", "arguments.cwd", "arguments.targets"):
+                        self.assertIn(field, started["planning_guidance"])
                     turn_args = {"loop_id": lid, "turn": 1, "conversation_key": MANAGER}
                     for action, decision, field in (
                         ("decide", {"result": "read input"}, "turn_decision.route"),

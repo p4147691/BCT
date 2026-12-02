@@ -465,15 +465,20 @@ class LoopTurns:
                 "with top-level turn, conversation_key, plan_id and expected_revision, then check the "
                 "returned plan.turn and plan.revision. Save one "
                 "stage for a small request or ordered stages when needed. Link each stage's requirements "
-                "to its deliverable and acceptance; check material uncertainty first. Use the same plan_id "
-                "on later turns. Save revision.observed, revision.next_action and operation_refs or the "
-                "prior response_turn_key. Failed observations are valid revision evidence. Include APPLIED "
-                "stage_evidence before advancing past a dependency. Call decide_continue with turn_decision.result, "
+                "to its deliverable and acceptance. Check material uncertainty first. On later turns keep the plan_id "
+                "and every earlier stage ID. "
+                "Save revision.observed, revision.next_action and operation_refs or the prior response_turn_key. "
+                "Failed observations are valid revision evidence. Map each completed prerequisite stage ID "
+                "in plan.stage_evidence to a list of APPLIED operation IDs. Call decide_continue with turn_decision.result, "
                 "next_instruction and operation_refs. Call decide_complete with a result or artifact for "
                 "each original requirement in condition_evidence and its exact passing test receipt."
             )
         if _requires_request_review(objective["completion_conditions"]):
-            result["planning_guidance"] += " " + _REQUEST_REVIEW_GUIDANCE
+            result["planning_guidance"] += (
+                " Run each required unittest with bct_test. Supply work_id and operation_id at the top level. "
+                "Set arguments.kind to unittest, arguments.cwd to the clean repository root and arguments.targets "
+                "to a list containing that condition's test_target. Compare the receipt's source_head with the "
+                "condition's source_head. " + _REQUEST_REVIEW_GUIDANCE)
         if plan:
             result["plan"]["plan"] = json.loads(result["plan"].pop("plan_json"))
         return result
