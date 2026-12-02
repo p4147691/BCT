@@ -485,7 +485,8 @@
       ],
       "runtimeOrchestration": [
         "relay:orchestrationAuthorize",
-        "relay:orchestrationResult"
+        "relay:orchestrationResult",
+        "relay:soloSubmission"
       ],
       "runtimeBlockedLegacy": [
         "relay:actDirectTask",
@@ -600,7 +601,8 @@
         "relay:getState",
         "relay:activity",
         "relay:orchestrationAuthorize",
-        "relay:orchestrationResult"
+        "relay:orchestrationResult",
+        "relay:soloSubmission"
       ]
     }
   },
