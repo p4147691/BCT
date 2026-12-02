@@ -429,6 +429,8 @@ if (message.type === 'relay:readLatestAssistant') {
     // snapshot can only report the gap; the next read verifies its live key.
     if (recovery && !latestUserUnit) recovery.turnKey = '';
     const submitState = message.captureFirstSubmit === true ? firstSubmitObservation() : '';
+    if (message.captureFirstSubmit === true && message.verifySoloProgress === true && !terminal
+        && typeof retainSoloAppForSourceCheck === 'function') retainSoloAppForSourceCheck(actualConversationKey);
     const progress = message.verifySoloProgress === true && !terminal && latestUserUnit
       ? await visibleSoloProgressSha256(latestUserUnit, assistantUnits) : '';
     const responseSha256 = responseText ? await newChatTextSha256(responseText) : '';

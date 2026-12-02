@@ -658,6 +658,19 @@ function observeSoloAppRoute() {
   }
 }
 
+// Keep the existing trusted-submit capture only while the exact bound chat is
+// actively checking its source. Repeated reads cannot renew the absolute cap.
+function retainSoloAppForSourceCheck(key) {
+  const app = pendingSoloComposerApp;
+  if (!app || !key || app.key !== key || currentConversationKey() !== key
+      || Date.now() >= app.expires || app.expires === app.sourceDeadline) return;
+  app.expires = app.sourceDeadline;
+  clearTimeout(app.timer);
+  app.timer = setTimeout(() => {
+    if (pendingSoloComposerApp === app) resetPendingSoloApp();
+  }, Math.max(0, app.expires - Date.now()));
+}
+
 function soloEditorApp(editor) {
   const chips = editor?.querySelectorAll('[app-mention-path],[data-prompt-link-href]') || [];
   if (chips.length !== 1) return null;
@@ -692,7 +705,7 @@ function rememberSoloComposerApp(editor) {
   });
   const lifetime = 120000;
   const pending = {id: app.id, name: app.name, digest: newChatTextSha256(body),
-    expires: Date.now() + lifetime, observer};
+    expires: Date.now() + lifetime, sourceDeadline: Date.now() + 600000, observer};
   pendingSoloComposerApp = pending;
   pending.timer = setTimeout(() => {
     if (pendingSoloComposerApp === pending) resetPendingSoloApp();

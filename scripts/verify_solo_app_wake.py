@@ -47,7 +47,7 @@ SETUP = """
       history.replaceState({},'',initial);ed.replaceChildren();
       const renderedId = kind==='plain' ? null : kind==='wrong-source-app' ? 'asdk_app_'+'a'.repeat(32) : id;
       const unit = bubble(origin,kind==='wrong-source-text' ? 'Another report' : original,renderedId,app);
-      if (['late-key','expired-before-key','left-before-key'].includes(kind)) {
+      if (['late-key','expired-before-key','left-before-key','late-source-poll','wrong-room-poll','expired-source-poll'].includes(kind)) {
         unit.removeAttribute('data-content-search-unit-key');
         window.publishFirstTurnKey=()=>unit.setAttribute('data-content-search-unit-key',origin);
       }
@@ -87,7 +87,7 @@ def run(browser, case):
         page = context.new_page()
         page.route("https://chatgpt.com/**", lambda r: r.fulfill(body=HOME, content_type="text/html"))
         page.goto("https://chatgpt.com/")
-        if case in {"approval-wait", "expired-before-key"}:
+        if case in {"approval-wait", "expired-before-key", "late-source-poll", "wrong-room-poll", "expired-source-poll"}:
             page.clock.install()
         for file in ("relay_core.js", "content/conversation_dom.js", "content/simple_relay_executor.js"):
             page.add_script_tag(path=ROOT / file)
@@ -101,7 +101,19 @@ def run(browser, case):
         if case == "key-before-route":
             assert not page.evaluate(binding)
             page.evaluate("p=>history.replaceState({},'',p)", "/c/" + key)
-        if case in {"late-key", "expired-before-key", "left-before-key"}:
+        if case in {"late-source-poll", "wrong-room-poll", "expired-source-poll"}:
+            page.evaluate("window.chrome.runtime = {id:'local',onMessage:{addListener(fn){window.readRcc=fn}}}")
+            page.add_script_tag(path=ROOT / "content/content_router.js")
+            page.evaluate("""async chat => {
+                const stop = document.createElement('button');
+                stop.setAttribute('data-testid','stop-button'); document.querySelector('form').append(stop);
+                const read = await new Promise(resolve => readRcc({type:'relay:readLatestAssistant',
+                    conversationKey:chat, captureFirstSubmit:true, verifySoloProgress:true}, {id:'local'}, resolve));
+                if (chat === currentConversationKey() && (!read.ok || read.terminal)) throw Error(read.error || 'source read failed');
+                stop.remove();
+            }""", str(uuid.uuid4()) if case == "wrong-room-poll" else key)
+            page.clock.fast_forward(600_001 if case == "expired-source-poll" else 244_345)
+        if case in {"late-key", "expired-before-key", "left-before-key", "late-source-poll", "wrong-room-poll", "expired-source-poll"}:
             assert not page.evaluate(binding)
             if case == "expired-before-key":
                 page.clock.fast_forward(121_000)
@@ -109,7 +121,7 @@ def run(browser, case):
                 page.evaluate("p=>history.pushState({},'',p)", "/c/" + str(uuid.uuid4()))
                 page.evaluate("p=>history.pushState({},'',p)", "/c/" + key)
             page.evaluate("publishFirstTurnKey()")
-        if case not in {"plain", "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text"}:
+        if case not in {"plain", "wrong-room-poll", "expired-source-poll", "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text"}:
             page.wait_for_function(binding, timeout=3000)
         if case == "approval-wait":
             # No command or test helper binds the app during the consent wait.
@@ -129,7 +141,7 @@ def run(browser, case):
         if case == "wrong-hash":
             args["soloWakeOrigin"]["sha256"] = "f" * 64
         reply = page.evaluate("a=>executeSimpleRelayV0(a)", args)
-        should_send = case in {"ok", "approval-wait", "late-key", "key-before-route"}
+        should_send = case in {"ok", "late-source-poll", "approval-wait", "late-key", "key-before-route"}
         if should_send:
             again = page.evaluate("a=>executeSimpleRelayV0(a)", args)
             assert again.get("replayed") and again.get("submitted"), again
@@ -154,6 +166,7 @@ if __name__ == "__main__":
         browser = p.chromium.launch(executable_path=opts.chromium, headless=True)
         try:
             rows = [run(browser, case) for case in ("ok", "approval-wait", "late-key", "key-before-route",
+                    "late-source-poll", "wrong-room-poll", "expired-source-poll",
                     "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text", "plain",
                     "wrong-option", "ambiguous", "duplicate", "other-room", "other-turn",
                     "wrong-hash", "changed-draft", "removed-at-click")]
