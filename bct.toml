@@ -241,6 +241,7 @@ files = [
   "src/bct/loop_recipe_gateway.py",
   "src/bct/loop_recipe_recovery.py",
   "src/bct/persistent_loop_commands.py",
+  "src/bct/loop_review_receipts.py",
   "src/bct/loop_source_capture.py",
   "src/bct/loop_solo_origin.py",
   "src/bct/loop_solo_start.py",
