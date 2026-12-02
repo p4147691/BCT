@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "b7385bcce8b7b67f6ec19c3a8f2e8c41edf5b56894e7cacc1162583dd656f842",
+  "source_fingerprint": "1b123d30463581a50b164eb8638daf9dcc66bb513725bd8af9128deb70f23537",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
     "docs/component-library.v1.json": "9b32ea021e7920dcb733c2ed5432f125ac2f412fabbaf540199dc0c2662f5c86",
@@ -58,7 +58,7 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "b0b6a691e8ba92f355d063240040f501c52f883afae1d997c25d28017c24d704",
+    "src/bct/loop_turns.py": "b3473001bb7140109ed098b6727e0c09f598428ebcebd39aa677a4123d070770",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
     "src/bct/mcp_server.py": "a1f613c2dde5f73d645a17b5ba7fb0e9a7c47b5b2b37a40c851ed6dbe99d439b",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
@@ -79,7 +79,7 @@
     "src/bct/recipes/runtime.py": "c9cd3a2ce51b2acdc7539fb44c6488b1d9ccaac6d2953755965c0ecf90c00667",
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
     "src/bct/runtime_server.py": "227b8d0a7576dc01443fbefd45b3c7d32c1d1af9598f5c3bc934a229f1dbc32a",
-    "src/bct/send_delayed_message.py": "605016efff8129a3a5dae7a34c60062fa80d1b5c73d1b17c0956a671d391811c",
+    "src/bct/send_delayed_message.py": "8ebca2b4cb02a2629e60da15aebc98a39ce12c57b2fdf932985d8a52a69472ec",
     "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",
     "src/bct_maintenance/admission.py": "39c38ac39849e2ab832e716414fb4cf8d3ddb2ef19d0b176bb0c71c8fee72897",

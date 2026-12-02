@@ -418,12 +418,39 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaisesRegex(ValueError, "DELAYED_SOURCE_USER_PROOF_REQUIRED"):
                             service.ledger.prearm_task(**binding, baseline={**current, "tabId": current["tabId"] + 1})
                     self.assertEqual(runner.register_initial_watch(lid, prepared["manager"]), "WATCHING")
+                    def render_terminal(turn, user_key, instruction, body, *, turn_key=None, count=1):
+                        sha = _rcc_submitted_text_sha256(instruction)
+                        current.update(ok=True, conversationKey=MANAGER, latestUserTurnKey=user_key,
+                            latestUserSha256=sha, latestUserTextOccurrenceCount=1,
+                            responseSourceUserTurnKey=user_key, responseSourceUserSha256=sha,
+                            responseSourceUserTextOccurrenceCount=1, responseTurnCount=count,
+                            generating=False, terminal=True, inputReady=True, observationState="TERMINAL",
+                            responseTurnKey=turn_key or f"assistant-{turn}", responseText=body,
+                            responseSha256=hashlib.sha256(body.encode()).hexdigest())
+
+                    def poll():
+                        due = runner.turns.status(lid)["turn"]["due_at"]
+                        with patch("bct.loop_turns.time.time", return_value=max(time.time(), due)):
+                            row, = runner.turns.due()
+                        return runner.run_turn(row)
+
+                    # A tool approval can expose RCC's terminal and input-ready signals
+                    # while the model's decision is still waiting to reach the server.
+                    for body in ("Read the input", "Compared the report"):
+                        render_terminal(1, observed["latestUserTurnKey"], source, body)
+                        self.assertEqual(poll(), "WAITING_FOR_TURN_DECISION")
+                    self.assertFalse(fake.sends)
+                    self.assertEqual(runner.turns.status(lid)["turn"]["waiting_for"], "TURN_DECISION")
                     no_pass = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_complete",
                         "turn_decision": {"result": "claimed", "condition_evidence": {"result": "said so"},
                             "request_review": [{**entry, "state": "verified", "requirements": ["result"]} for entry in review]},
                     })).structured_content
                     self.assertEqual(no_pass["reason"], "LOOP_SOLO_FRESH_PASS_REQUIRED")
+                    # This read starts before the authorized call commits and
+                    # is delivered to the observer after the commit.
+                    with store._readonly() as db:
+                        sampled = dict(runner.turns._current(db, lid))
                     stored = (await server.call_tool("bct_loop_recipe", {
                         **turn_args, "action": "decide_continue", "turn_decision": decision,
                     })).structured_content
@@ -431,19 +458,21 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(stored["turn"]["decision"]["request_review"], review)
                     self.assertEqual(stored["turn"]["decision"]["plan"], {"plan_id": "report", "revision": 1})
                     self.assertIsNone(stored["turn"]["send_operation_id"])
-                    def observe(turn, user_key, text):
-                        body = f"reply {turn}"
-                        sha = _rcc_submitted_text_sha256(text)
-                        current.update(ok=True, conversationKey=MANAGER, latestUserTurnKey=user_key,
-                            latestUserSha256=sha, latestUserTextOccurrenceCount=1,
-                            responseSourceUserTurnKey=user_key, responseSourceUserSha256=sha,
-                            responseSourceUserTextOccurrenceCount=1, responseTurnCount=1,
-                            generating=False, terminal=True, inputReady=True, observationState="TERMINAL",
-                            responseTurnKey=f"assistant-{turn}", responseText=body,
-                            responseSha256=hashlib.sha256(body.encode()).hexdigest())
-                        self.assertEqual(runner.run_once()[0]["state"], "OBSERVED")
-
-                    observe(1, observed["latestUserTurnKey"], source)
+                    self.assertEqual(stored["turn"]["waiting_for"], "FINAL_RESPONSE")
+                    racing_digest = hashlib.sha256(b"RCC read in flight").hexdigest()
+                    self.assertEqual(runner.turns.observe(sampled, turn_key="racing-unit", digest=racing_digest,
+                                                        turn_count=1), "WAITING_FOR_FINAL_RESPONSE")
+                    runner = LoopTurnRunner(service, LoopTurns(store), lambda: {"monitor": monitor})
+                    for body in ("Compared the report", "Read the input"):
+                        render_terminal(1, observed["latestUserTurnKey"], source, body)
+                        self.assertEqual(poll(), "WAITING_FOR_FINAL_RESPONSE")
+                    self.assertFalse(fake.sends)
+                    render_terminal(1, observed["latestUserTurnKey"], source, "RCC read in flight", turn_key="rebuilt")
+                    self.assertEqual(poll(), "WAITING_FOR_FINAL_RESPONSE")
+                    render_terminal(1, observed["latestUserTurnKey"], source, "Edited pending unit")
+                    self.assertEqual(poll(), "WAITING_FOR_FINAL_RESPONSE")
+                    render_terminal(1, observed["latestUserTurnKey"], source, "reply 1", count=2)
+                    self.assertEqual(poll(), "OBSERVED")
                     self.assertEqual(runner.run_once()[0]["state"], "WATCHING")
                     outgoing = fake.sends[MANAGER]
                     args2 = {**turn_args, "turn": 2}
@@ -485,13 +514,17 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                             **args2, "action": "decide_complete", "turn_decision": {**final, **extra},
                         })).structured_content
                         self.assertEqual(rejected["reason"], reason)
+                    render_terminal(2, "user-2", outgoing, "Checked the two receipts", turn_key="pending-check")
+                    self.assertEqual(poll(), "WAITING_FOR_TURN_DECISION")
                     accepted = (await server.call_tool("bct_loop_recipe", {
                         **args2, "action": "decide_complete", "turn_decision": {**final, "request_review": [
                             {"prior_index": i, **{k: v for k, v in item.items() if k != "source"}}
                             for i, item in enumerate(verified, 1)]},
                     })).structured_content
                     self.assertEqual(accepted["turn"]["decision"]["route"], "complete", accepted)
-                    observe(2, "user-2", outgoing)
+                    self.assertEqual(poll(), "WAITING_FOR_FINAL_RESPONSE")
+                    render_terminal(2, "user-2", outgoing, "reply 2")
+                    self.assertEqual(poll(), "OBSERVED")
                     done = (await server.call_tool("bct_loop_recipe", {"action": "status", "loop_id": lid})).structured_content
                     self.assertEqual(done["objective"]["run_state"], "COMPLETED", done)
                     self.assertEqual(done["objective"]["completion"]["verified_conditions"], {"result": "test-result"})

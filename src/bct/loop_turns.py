@@ -91,6 +91,11 @@ def _uses_evidence_plan(conditions):
     )
 
 
+def _requires_request_review(conditions):
+    return any(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
+               for c in conditions.values())
+
+
 def _review_original_request(items, original, conditions, route, prior):
     if not isinstance(items, list) or not 1 <= len(items) <= 128:
         raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
@@ -406,10 +411,13 @@ class LoopTurns:
                     if receipt and ref not in receipts:
                         receipts[ref] = dict(receipt)
             recovery = None
+            response_wait = None
             if turn:
                 watched = db.execute("""SELECT context_json FROM delayed_send_watches
                     WHERE task_id=? AND generation=1""", (turn["watch_id"],)).fetchone()
                 context = json.loads(watched["context_json"] or "{}") if watched else {}
+                if turn["state"] == "WATCHING" and context.get("solo_predecision_responses"):
+                    response_wait = "FINAL_RESPONSE" if turn["decision_json"] else "TURN_DECISION"
                 if context.get("recovery_needed"):
                     recovery = {"case_id": self.recovery_case_id(loop_id, turn["turn"]),
                                 "signal": context["recovery_needed"],
@@ -448,6 +456,8 @@ class LoopTurns:
                   "previous_plan_progress": dict(previous_progress) if previous_progress else None,
                   "receipts": receipts,
                   "node_recovery": recovery, "supervisor_return_evidence": supervisor_return_evidence}
+        if response_wait:
+            result["turn"]["waiting_for"] = response_wait
         if _uses_evidence_plan(objective["completion_conditions"]):
             result["planning_guidance"] = (
                 "Read the original request, requirements and prior receipts. Do not execute until "
@@ -462,8 +472,7 @@ class LoopTurns:
                 "next_instruction and operation_refs. Call decide_complete with a result or artifact for "
                 "each original requirement in condition_evidence and its exact passing test receipt."
             )
-        if any(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
-               for c in objective["completion_conditions"].values()):
+        if _requires_request_review(objective["completion_conditions"]):
             result["planning_guidance"] += " " + _REQUEST_REVIEW_GUIDANCE
         if plan:
             result["plan"]["plan"] = json.loads(result["plan"].pop("plan_json"))
@@ -712,8 +721,7 @@ class LoopTurns:
                 raise LoopContractError("LOOP_DETAIL_PLAN_REQUIRED")
             conditions = json.loads(objective["conditions_json"])
             request_review = None
-            if solo and any(isinstance(c, dict) and c.get("planning_protocol") == REQUEST_REVIEW_PROTOCOL
-                            for c in conditions.values()):
+            if solo and _requires_request_review(conditions):
                 prior = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
                                    (loop_id, current["source_turn"])).fetchone()
                 previous_review = json.loads(prior[0] or "{}").get("request_review", []) if prior else []
@@ -843,14 +851,54 @@ class LoopTurns:
                     revision=revision+1,updated_at=? WHERE loop_id=?""",
                     (run_state, block, now, row["loop_id"]))
 
-    def observe(self, row, *, turn_key, digest, supervisor_return_evidence=None):
+    @staticmethod
+    def _wait_for_reviewed_response(db, sampled, current, turn_key, digest, turn_count):
+        # ChatGPT can show a finished-looking reply while a tool call still
+        # awaits consent. Only use a fresh reply read after the decision commit.
+        binding = (current["watch_id"], current["watch_operation_id"])
+        watch = db.execute("""SELECT json_extract(context_json,'$.solo_predecision_responses')
+            FROM delayed_send_watches WHERE task_id=? AND generation=1
+            AND state='WATCHING' AND source_send_receipt=?""", binding).fetchone()
+        if watch is None:
+            raise LoopContractError("LOOP_WATCH_RECEIPT_MISMATCH")
+        seen = json.loads(watch[0] or "[]")
+        decided_at_read = (sampled["decision_json"] is not None
+                           and sampled["decision_json"] == current["decision_json"])
+        # A renderer may keep the wrapper key when appending the final assistant
+        # unit. A different digest alone could be an edit of the pending unit.
+        fresh_response = all(
+            digest != old_sha and (
+                turn_key != old_key or
+                (type(turn_count) is int and type(old_count) is int and turn_count > old_count)
+            )
+            for old_key, old_sha, old_count in seen
+        )
+        if decided_at_read and fresh_response:
+            return None
+        sample = [turn_key, digest, turn_count]
+        if not decided_at_read and sample not in seen:
+            seen.append(sample)
+            db.execute("""UPDATE delayed_send_watches SET
+                context_json=json_set(context_json,'$.solo_predecision_responses',json(?))
+                WHERE task_id=? AND generation=1 AND state='WATCHING' AND source_send_receipt=?""",
+                       (json.dumps(seen), *binding))
+        # The Watch keeps its original deadline and polling cadence.
+        db.execute("UPDATE loop_recipe_turns SET due_at=? WHERE watch_id=?",
+                   (time.time() + 4, current["watch_id"]))
+        return "WAITING_FOR_FINAL_RESPONSE" if current["decision_json"] else "WAITING_FOR_TURN_DECISION"
+
+    def observe(self, row, *, turn_key, digest, turn_count=None, supervisor_return_evidence=None):
         with self.store.transaction() as db:
             objective = self._objective(db, row["loop_id"])
             self._check_owner(db, objective)
             current = self._current(db, row["loop_id"])
             if (current["watch_id"] != row["watch_id"] or current["state"] != "WATCHING"
                     or current["due_at"] != row["due_at"]):
-                return
+                return "STALE"
+            if objective["solo"] and _requires_request_review(json.loads(objective["conditions_json"])):
+                waiting = self._wait_for_reviewed_response(db, row, current, turn_key, digest, turn_count)
+                if waiting is not None:
+                    return waiting
             decision = json.loads(current["decision_json"] or "null")
             route = decision["route"] if decision else "blocked"
             if objective["solo"] and route == "complete" and not decision.get("verified_conditions"):
@@ -907,6 +955,7 @@ class LoopTurns:
                 db.execute("""UPDATE loop_recipe_v2_runs SET state='WAITING',
                     current_block_id='resume',revision=revision+1,updated_at=? WHERE loop_id=?""",
                     (time.time(), row["loop_id"]))
+            return "OBSERVED"
 
     def reconcile_observed_send(self, row, watch, observed):
         context = watch["context"]
@@ -1026,15 +1075,14 @@ class LoopTurnRunner:
             self._check_recovery(row, objective)
         observed = self.service._response_for(watch)
         if observed and observed["response_complete"] and observed["input_ready"]:
-            self.turns.observe(row, turn_key=observed["response_turn_key"],
-                               digest=observed["response_sha256"])
-            return "OBSERVED"
+            return self.turns.observe(
+                current, turn_key=observed["response_turn_key"], digest=observed["response_sha256"],
+                turn_count=observed.get("response_turn_count"))
         evidence = self._supervisor_return_evidence(current, watch, objective)
         if evidence:
             digest = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
-            self.turns.observe(row, turn_key=evidence["turn_key"], digest=digest,
-                               supervisor_return_evidence=evidence)
-            return "OBSERVED"
+            return self.turns.observe(current, turn_key=evidence["turn_key"], digest=digest,
+                                      supervisor_return_evidence=evidence)
         self.turns.update(row, "WATCHING", 4)
         return "WATCHING"
 

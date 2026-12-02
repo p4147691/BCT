@@ -2115,11 +2115,14 @@ class SendDelayedMessageService:
                 or (response_key == ctx.get("baseline_key")
                     and not (same_inflight_turn_completed or segments_completed))):
             return reject("RESPONSE_NOT_TERMINAL")
-        return normalize_rcc_latest_assistant(
+        response = normalize_rcc_latest_assistant(
             observed,conversation_key=worker,
             expected_response_sha256=str(ctx.get("baseline_sha") or ""),
             response_turn_id=row["response_turn_id"],input_ready=True,
         )
+        if response and ctx.get("execution_path") == "LOOP":
+            response["response_turn_count"] = current_count
+        return response
 
     def _manager_availability(self, row: dict) -> str:
         """Classify only exact, positive manager-stop evidence.

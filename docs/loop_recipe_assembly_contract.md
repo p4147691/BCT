@@ -133,6 +133,15 @@ result, or block when the remaining step requires intervention. Completion
 requires full reviewed coverage and fresh passing receipts for the conditions.
 The manager judges whether the evidence actually satisfies the request.
 
+A finished-looking response can appear while ChatGPT waits for tool approval.
+For a solo turn that requires original-request review, the Watch stays active
+until the decision is saved. It records the assistant unit key, digest and unit
+count for terminal responses sampled before that decision. A later RCC read
+must identify different content in a new unit on the same source turn, using
+a changed key or an increased count for the same key. Status reports
+`turn.waiting_for` as `TURN_DECISION` or `FINAL_RESPONSE` during this wait.
+The original observation deadline still applies.
+
 For a first native submit with the BCT Control composer chip, RCC can retain
 the observed first semantic user key, SHA and submit time in the same document
 for up to two minutes. It checks the rendered text against the selected draft
