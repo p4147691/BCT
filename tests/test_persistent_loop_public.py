@@ -511,13 +511,35 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         ({"request_review": review}, "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN"),
                         ({"request_review": [verified[0], {**verified[1], "state": "unverified"}]},
                          "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN"),
+                        ({"request_review": [verified[0], {**verified[1], "procedure_refs": ["foreign-receipt"]}]},
+                         "LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED"),
                     ]:
                         rejected = (await server.call_tool("bct_loop_recipe", {
                             **args2, "action": "decide_complete", "turn_decision": {**final, **extra},
                         })).structured_content
                         self.assertEqual(rejected["reason"], reason)
-                    render_terminal(2, "user-2", outgoing, "Checked the two receipts", turn_key="pending-check")
+                        diagnostic = rejected["input_receipt"]
+                        path = Path(store.path).parent / "solo-completion-review" / (diagnostic["receipt_id"] + ".json")
+                        stored_diagnostic = json.loads(path.read_bytes())
+                        self.assertEqual(stored_diagnostic["issues"], diagnostic["issues"])
+                        self.assertNotIn(source, path.read_text(encoding="utf-8"))
+                        self.assertNotIn("foreign-receipt", path.read_text(encoding="utf-8"))
+                        if extra.get("request_review") == review:
+                            self.assertEqual([(i["item_index"], i["field"]) for i in diagnostic["issues"]],
+                                             [(2, "state"), (2, "requirements")])
+                    wake_key = "789abcde-0123-4567-89ab-cdef01234567:0:user"
+                    current.update(type="host:result", requestId="delayed-read-" + "a" * 24, observedAt=int(time.time()*1000))
+                    render_terminal(2, wake_key, outgoing, "Checked the two receipts", turn_key="pending-check")
+                    current["latestUserTextOccurrenceCount"] = 2
+                    self.assertEqual(poll(), "WATCHING")
+                    self.assertFalse(any(r["kind"] == "turn_wake" for r in runner.turns.status(lid)["procedure_receipts"].values()))
+                    current["latestUserTextOccurrenceCount"] = 1
                     self.assertEqual(poll(), "WAITING_FOR_TURN_DECISION")
+                    procedures = runner.turns.status(lid)["procedure_receipts"]
+                    wake_ref, = [ref for ref, r in procedures.items() if r["kind"] == "turn_wake"]
+                    self.assertEqual(procedures[wake_ref]["user_turn_key"], wake_key)
+                    first_ref, = [ref for ref, r in procedures.items() if r["kind"] == "initial_response"]
+                    verified[1] = {**verified[1], "requirements": [], "procedure_refs": [first_ref, wake_ref]}
                     accepted = (await server.call_tool("bct_loop_recipe", {
                         **args2, "action": "decide_complete", "turn_decision": {**final, "request_review": [
                             {"prior_index": i, **{k: v for k, v in item.items() if k != "source"}}
@@ -525,11 +547,12 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     })).structured_content
                     self.assertEqual(accepted["turn"]["decision"]["route"], "complete", accepted)
                     self.assertEqual(poll(), "WAITING_FOR_FINAL_RESPONSE")
-                    render_terminal(2, "user-2", outgoing, "reply 2")
+                    render_terminal(2, wake_key, outgoing, "reply 2")
                     self.assertEqual(poll(), "OBSERVED")
                     done = (await server.call_tool("bct_loop_recipe", {"action": "status", "loop_id": lid})).structured_content
                     self.assertEqual(done["objective"]["run_state"], "COMPLETED", done)
                     self.assertEqual(done["objective"]["completion"]["verified_conditions"], {"result": "test-result"})
+                    self.assertEqual(done["objective"]["completion"]["request_review"][1]["procedure_refs"], [first_ref, wake_ref])
                     self.assertEqual(done["turn"]["response_turn_key"], "assistant-2")
                 topology.assert_awaited_once()
 

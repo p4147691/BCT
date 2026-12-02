@@ -9,6 +9,10 @@ import time
 from bct.core.models import OperationState, Outcome, PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
 from bct.loop_recipe_ledger import LoopRecipeLedger
+from bct.loop_review_receipts import (
+    RequestReviewError, available_receipts, issue, record_received_wake, record_watch_receipts,
+    startup_receipts,
+)
 from bct.node_recovery import NodeRecoveryLedger, observe_node
 from bct.send_delayed_message import (
     _rcc_submitted_text_sha256, loop_observed_send_binding, loop_observed_send_matches,
@@ -28,9 +32,14 @@ _REQUEST_REVIEW_GUIDANCE = (
     "Set turn_decision.request_review to a list covering the original text in order. Split separate "
     "requests into separate entries. Each entry has source (exact excerpt, or use prior_index, 1-based "
     "in previous_turn.decision.request_review), state (verified, pending or "
-    "unverified), finding (actual evidence or the missing check), and requirements (matching condition IDs, "
-    "or [] for an unplanned gap). Continue with an actionable next_instruction, wait for an external result, "
-    "or block when progress requires intervention. Complete only when every entry is verified."
+    "unverified), finding (what the evidence shows), and requirements (matching test condition IDs). "
+    "For a first reply, startup notice or later wake, link the exact matching keys from status.procedure_receipts "
+    "in that entry's procedure_refs list. An exact prior_index can reuse its saved procedure_refs. "
+    "A procedure-only entry uses requirements: [] and procedure_refs. "
+    "For an entry covering both a procedure and a deliverable, link both. Compare the original reply before "
+    "calling it an acknowledgment. A wake receipt proves arrival only. For completion every entry must be "
+    "verified with a matching link and each deliverable must have its passing test. Correct any reporting "
+    "gaps with existing evidence in the same turn. Continue or wait when work is still needed."
 )
 
 _PLAN_FIELDS = ("remaining", "steps", "verification", "reason")
@@ -96,9 +105,12 @@ def _requires_request_review(conditions):
                for c in conditions.values())
 
 
-def _review_original_request(items, original, conditions, route, prior):
+def _review_original_request(items, original, conditions, route, prior, procedure_receipts=None):
+    procedure_receipts = procedure_receipts or {}
+    invalid = "LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED"
+    coverage = "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE"
     if not isinstance(items, list) or not 1 <= len(items) <= 128:
-        raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+        raise RequestReviewError(invalid, [issue(None, "request_review", "nonempty_list_required")])
     remaining = " ".join(original.split())
     reviewed = []
     linked = set()
@@ -111,34 +123,58 @@ def _review_original_request(items, original, conditions, route, prior):
         position = end
     position = 0
     boundaries = {0}
-    for item in items:
+    gaps = []
+    for ordinal, item in enumerate(items, 1):
         if not isinstance(item, dict):
-            raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+            raise RequestReviewError(invalid, [issue(ordinal, "request_review", "object_required")])
         source = item.get("source")
+        prior_refs = []
         if "prior_index" in item:
             index = item["prior_index"]
             if source is not None or type(index) is not int or not 1 <= index <= len(prior):
-                raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
+                raise RequestReviewError(invalid, [issue(ordinal, "prior_index", "invalid")])
             source = prior[index - 1]["source"]
+            prior_refs = prior[index - 1].get("procedure_refs", [])
+        if not isinstance(source, str) or not source.strip() or len(source) > 12000:
+            raise RequestReviewError(invalid, [issue(ordinal, "source", "valid_excerpt_required")])
         excerpt = " ".join(_text(source).split())
         if not remaining.startswith(excerpt):
-            raise LoopContractError("LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE")
+            raise RequestReviewError(coverage, [issue(ordinal, "source", "out_of_order_or_unmatched")])
         remaining = remaining[len(excerpt):].lstrip()
         position += len("".join(excerpt.split()))
         boundaries.add(position)
         state = item.get("state")
         keys = item.get("requirements")
-        if (state not in ("verified", "pending", "unverified") or not isinstance(keys, list)
-                or any(not isinstance(k, str) or k not in conditions for k in keys)
+        if state not in ("verified", "pending", "unverified"):
+            raise RequestReviewError(invalid, [issue(ordinal, "state", "invalid")])
+        if (not isinstance(keys, list) or any(not isinstance(k, str) or k not in conditions for k in keys)
                 or len(keys) != len(set(keys))):
-            raise LoopContractError("LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED")
-        if route == "complete" and (state != "verified" or not keys):
-            raise LoopContractError("LOOP_ORIGINAL_REQUEST_GAPS_REMAIN")
+            raise RequestReviewError(invalid, [issue(ordinal, "requirements", "valid_condition_ids_required")])
+        refs = item.get("procedure_refs", prior_refs)
+        if (not isinstance(refs, list) or len(refs) > 32
+                or any(not isinstance(ref, str) or ref not in procedure_receipts for ref in refs)
+                or len(refs) != len(set(refs))):
+            raise RequestReviewError(invalid, [issue(ordinal, "procedure_refs", "unbound_or_invalid_reference")])
+        if route == "complete":
+            if state != "verified":
+                gaps.append(issue(ordinal, "state", "verified_required"))
+            if not keys and not refs:
+                gaps.append({**issue(ordinal, "requirements", "evidence_link_missing"),
+                             "alternative_field": "procedure_refs"})
+        finding = item.get("finding")
+        if not isinstance(finding, str) or not finding.strip() or len(finding) > 2000:
+            raise RequestReviewError(invalid, [issue(ordinal, "finding", "nonempty_finding_required")])
         reviewed.append({"source": excerpt, "state": state, "requirements": keys,
-                         "finding": _text(item.get("finding"), 2000)})
+                         "finding": finding.strip(), **({"procedure_refs": refs} if refs else {})})
         linked.update(keys)
-    if remaining or not prior_boundaries <= boundaries or (route == "complete" and linked != conditions.keys()):
-        raise LoopContractError("LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE")
+    if gaps:
+        raise RequestReviewError("LOOP_ORIGINAL_REQUEST_GAPS_REMAIN", gaps)
+    if remaining or not prior_boundaries <= boundaries:
+        problem = "unreviewed_remainder" if remaining else "prior_entry_boundary_missing"
+        raise RequestReviewError(coverage, [issue(len(items) + 1 if remaining else None, "source", problem)])
+    if route == "complete" and linked != conditions.keys():
+        raise RequestReviewError(coverage, [issue(n, "completion_conditions", "no_review_link")
+                                            for n, k in enumerate(conditions, 1) if k not in linked])
     return reviewed
 
 
@@ -380,6 +416,7 @@ class LoopTurns:
                         (loop_id, plan["plan_id"], plan["revision"])).fetchone()
                         if plan and progress is None else None)
             receipts = {}
+            procedures = available_receipts(db, objective, turn)
             supervisor_return_evidence = None
             for item in (turn, prior):
                 if item is None:
@@ -474,6 +511,7 @@ class LoopTurns:
                 "each original requirement in condition_evidence and its exact passing test receipt."
             )
         if _requires_request_review(objective["completion_conditions"]):
+            result["procedure_receipts"] = procedures
             result["planning_guidance"] += (
                 " Run each required unittest with bct_test. Supply work_id and operation_id at the top level. "
                 "Set arguments.kind to unittest, arguments.cwd to the clean repository root and arguments.targets "
@@ -730,8 +768,9 @@ class LoopTurns:
                 prior = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
                                    (loop_id, current["source_turn"])).fetchone()
                 previous_review = json.loads(prior[0] or "{}").get("request_review", []) if prior else []
+                procedures = available_receipts(db, objective, current)
                 request_review = _review_original_request(decision.get("request_review"), objective["instruction_text"],
-                                                          conditions, route, previous_review)
+                                                          conditions, route, previous_review, procedures)
             turn_review = decision.get("turn_review")
             if turn_review is not None or (plan and "target" in json.loads(plan["plan_json"])):
                 if not isinstance(turn_review, dict):
@@ -793,7 +832,10 @@ class LoopTurns:
                         or json.loads(source["decision_json"])["route"] != "return"):
                     raise LoopContractError("LOOP_SUPERVISOR_RETURN_REQUIRED")
                 if condition_evidence.keys() != conditions.keys():
-                    raise LoopContractError("LOOP_COMPLETION_EVIDENCE_INCOMPLETE")
+                    missing = [issue(n, "condition_evidence", "missing") for n, key in enumerate(conditions, 1)
+                               if key not in condition_evidence]
+                    raise RequestReviewError("LOOP_COMPLETION_EVIDENCE_INCOMPLETE",
+                                             missing or [issue(None, "condition_evidence", "unexpected_key")])
                 verified_conditions = {}
                 if solo:
                     for key, condition in conditions.items():
@@ -805,7 +847,9 @@ class LoopTurns:
                                 verified_conditions[key] = ref
                                 break
                     if verified_conditions.keys() != conditions.keys():
-                        raise LoopContractError("LOOP_SOLO_CONDITION_TEST_REQUIRED")
+                        raise RequestReviewError("LOOP_SOLO_CONDITION_TEST_REQUIRED",
+                            [issue(n, "operation_refs", "matching_test_receipt_missing")
+                             for n, key in enumerate(conditions, 1) if key not in verified_conditions])
             value = {"route": route, "result": summary, "next_instruction": next_instruction,
                      "condition_evidence": condition_evidence, "operation_refs": operation_refs,
                      "plan": {key: plan[key] for key in ("plan_id", "revision")} if plan else None,
@@ -818,6 +862,8 @@ class LoopTurns:
                 value["turn_review"] = turn_review
             if request_review is not None:
                 value["request_review"] = request_review
+                if procedures:
+                    value["procedure_receipts"] = procedures
             if plan:
                 stage_id = json.loads(plan["plan_json"]).get("active_stage_id")
                 if stage_id:
@@ -1078,7 +1124,14 @@ class LoopTurnRunner:
         if recovery.get("status") in {"RECOVERY_NEEDED", "RECOVERY_ALREADY_REPORTED"} \
                 or watch["context"].get("recovery_needed"):
             self._check_recovery(row, objective)
-        observed = self.service._response_for(watch)
+        if (objective["solo"] and row["send_operation_id"]
+                and all(watch["context"].get("watched_" + key) for key in ("session_id", "tab_id", "window_id"))
+                and not watch["context"].get("solo_procedure_receipts")):
+            def received(observation):
+                record_received_wake(self.turns.store, row, watch, observation)
+            observed = self.service._response_for(watch, on_verified_wake=received)
+        else:
+            observed = self.service._response_for(watch)
         if observed and observed["response_complete"] and observed["input_ready"]:
             return self.turns.observe(
                 current, turn_key=observed["response_turn_key"], digest=observed["response_sha256"],
@@ -1323,6 +1376,7 @@ class LoopTurnRunner:
             work = self.turns.store.get_work(objective["work_id"])
             resumed = recovery.for_instruction(work, objective["instruction_text"])
             if resumed and recovery.watch_matches(resumed, context):
+                record_watch_receipts(self.turns.store, row, startup_receipts(resumed))
                 return True
         self.turns.update(row, "BLOCKED")
         return False

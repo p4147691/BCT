@@ -971,6 +971,10 @@
           "symbol": "LoopTurns / LoopTurnRunner"
         },
         {
+          "path": "src/bct/loop_review_receipts.py",
+          "symbol": "available_receipts / record_received_wake (original response and observed wake evidence scoped to a solo Loop and Watch)"
+        },
+        {
           "path": "src/bct/features/rcc.py",
           "symbol": "BrowserFeature._solo_wake_origin (bind a reserved solo wake to the first Watch)"
         },
@@ -992,7 +996,7 @@
         },
         {
           "path": "src/bct/loop_source_capture.py",
-          "symbol": "SoloSourceCapture / record_solo_start_missing (same-call source observations, candidate errors by position, and body-free input receipts)"
+          "symbol": "SoloSourceCapture / record_solo_start_missing / record_completion_rejection (same-call observations and body-free input receipts with item positions and fields)"
         },
         {
           "path": "src/bct/loop_solo_start.py",

@@ -57,6 +57,14 @@ def record_solo_start_missing(state_path, missing_fields):
     return {**receipt, "missing_fields": missing_fields}
 
 
+def record_completion_rejection(state_path, action, turn, reason, issues):
+    record = {"action": action, "receipt_id": uuid.uuid4().hex, "mcp_trace_id": TRACE_ID.get(),
+              "observed_at_unix_ns": time.time_ns(), "turn": turn if type(turn) is int else None,
+              "reason": reason, "issues": issues}
+    receipt = _write_receipt(Path(state_path).parent / "solo-completion-review", record)
+    return {**receipt, "issues": issues}
+
+
 def entry_run_suffix(work_id, conversation_key, turn_key, source_sha):
     payload = json.dumps([work_id, conversation_key, turn_key, source_sha])
     return hashlib.sha256(payload.encode()).hexdigest()[:32]

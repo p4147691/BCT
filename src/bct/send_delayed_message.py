@@ -1952,7 +1952,7 @@ class SendDelayedMessageService:
             watched_window_id=watched_window_id,
         )
 
-    def _response_for(self, row: dict) -> dict:
+    def _response_for(self, row: dict, *, on_verified_wake=None) -> dict:
         ctx=row["context"]
         def reject(reason: str) -> dict:
             # Diagnostic only: never bypass source, receipt, or terminal checks.
@@ -1964,7 +1964,7 @@ class SendDelayedMessageService:
         replaced = ctx.get("execution_path") == "LOOP" and bool(ctx.get("first_submit_replacement_id"))
         segment_time = ctx.get("first_reply_segments_observed_at") if ctx.get("execution_path") == "LOOP" else None
         tracked_segments = type(segment_time) is int and segment_time > 0
-        if replaced or tracked_segments:
+        if replaced or tracked_segments or on_verified_wake is not None:
             binding = (ctx["watched_session_id"], ctx["watched_tab_id"], ctx["watched_window_id"])
         observed = (self.latest(instance_id=instance, conversation_key=worker,
                                 expected_attachment=binding)
@@ -2100,6 +2100,9 @@ class SendDelayedMessageService:
             )
             if not (direct_receipt_valid or reconciled_receipt_valid or loop_receipt_valid):
                 return reject("SEND_RECEIPT_INVALID")
+            if (on_verified_wake is not None and direct_receipt_valid and planned_source
+                    and evidence.get("host_state") == "SUBMITTED"):
+                on_verified_wake(observed)
         response_changed = (
             str(observed.get("responseSha256") or "") != ctx.get("baseline_sha")
             and str(observed.get("responseTurnKey") or "") != ctx.get("baseline_key")

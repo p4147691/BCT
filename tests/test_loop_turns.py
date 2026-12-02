@@ -77,6 +77,7 @@ class FakeRccOperations:
             outcome = self.next_outcome
             evidence = {
                 "command": "send-to-tab", "host_request_id": operation_id,
+                "host_state": "SUBMITTED" if outcome == Outcome.APPLIED else "UNKNOWN",
                 "instance_id": arguments["instance_id"],
                 "conversation_key": arguments["conversation_key"],
                 "source_message_sha256": _rcc_submitted_text_sha256(arguments["text"]),

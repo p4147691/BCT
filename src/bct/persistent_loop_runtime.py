@@ -18,11 +18,12 @@ from typing import Any, Callable, Coroutine
 
 from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
+from bct.loop_review_receipts import RequestReviewError, issue
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
 from bct.loop_solo_origin import SoloOrigins, peer_access_denied
 from bct.loop_solo_start import SOLO_START_GUIDANCE, missing_solo_start_fields
-from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, record_solo_start_missing, replacement_observation,
+from bct.loop_source_capture import (SoloSourceCapture, entry_run_suffix, record_completion_rejection, record_solo_start_missing, replacement_observation,
                                      retained_first_submit, unready_peer_user_hash)
 from bct.loop_store import LoopStateError
 from bct.persistent_loop_commands import PersistentLoopCommands
@@ -1250,6 +1251,7 @@ async def persistent_loop_command(
                                             "finding": "Output verified by the specified test", "requirements": ["requirement-id"]}],
                         "result": "Verified result", "condition_evidence": {"requirement-id": "Result evidence"},
                         "operation_refs": ["passing-test-receipt"]}},
+                    "procedure_review": "For a verified first reply or wake, link its ID from status.procedure_receipts in that request_review item's procedure_refs. Use requirements: [] for a purely procedural item. Test conditions still need their own passing operation_refs.",
                 },
                 "manager_decisions": ["continue", "wait", "handoff", "blocked", "complete"],
                 "supervisor_decisions": ["continue", "wait", "return", "blocked"],
@@ -1392,11 +1394,28 @@ async def persistent_loop_command(
             result["source_observation"] = {"phase": action, **exc.diagnostics}
         if isinstance(exc, LoopInputError):
             result["input_error"] = exc.input_error
+        completing = action == "decide_complete" or (
+            action == "decide" and isinstance(turn_decision, dict) and turn_decision.get("route") == "complete")
+        if completing:
+            if isinstance(exc, RequestReviewError):
+                issues = exc.issues
+            elif isinstance(exc, LoopInputError):
+                issues = [issue(None, exc.input_error["field"], "missing_or_invalid")]
+            else:
+                field = {"LOOP_SOLO_FRESH_PASS_REQUIRED": "operation_refs",
+                         "LOOP_APPLIED_OPERATION_REQUIRED": "operation_refs",
+                         "LOOP_TURN_REVIEW_REQUIRED": "turn_review",
+                         "LOOP_DETAIL_PLAN_REQUIRED": "plan",
+                         "LOOP_TURN_NOT_CURRENT_OR_READY": "turn"}.get(reason, "completion_precondition")
+                issues = [issue(None, field, "unsatisfied")]
+            code = reason if isinstance(exc, LoopContractError) and re.fullmatch(r"LOOP_[A-Z_]{1,75}", reason) else "LOOP_COMPLETION_REJECTED"
+            result["input_receipt"] = await asyncio.to_thread(
+                record_completion_rejection, runtime.bct.store.path, action, turn, code, issues)
         if action in {"start", "save_plan", "decide", "decide_continue", "decide_complete"}:
             guidance = {
                 "LOOP_ORIGINAL_REQUEST_REVIEW_REQUIRED": "Read status.planning_guidance and supply turn_decision.request_review for the original instruction.",
                 "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE": "Use ordered excerpts covering all of objective.instruction_text and map every condition before completion.",
-                "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN": "Save continue, wait or blocked with the outstanding check and next_instruction.",
+                "LOOP_ORIGINAL_REQUEST_GAPS_REMAIN": "Check input_receipt.issues (1-based). Use status.procedure_receipts for confirmed procedural steps and the test IDs for deliverables. If receipts already verify the work, correct the review and submit the completion decision in this turn. Otherwise record the outstanding work.",
                 "LOOP_INITIAL_PLAN_ID_REQUIRED": "Set plan.initial_plan.plan_id to a short ASCII identifier.",
                 "LOOP_INITIAL_PLAN_MUST_PRECEDE_WORK": "Omit revision and stage_evidence from the initial plan.",
                 "LOOP_PLAN_STAGES_REQUIRED": "Put a nonempty stages list in the plan.",
