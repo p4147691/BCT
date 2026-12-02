@@ -659,6 +659,9 @@ async function bindSoloComposerApp(key, users) {
   const [sha256, rendered, draft] = await Promise.all([
     newChatTextSha256(body), newChatTextSha256(messageUnitText(unit, 'user')), app.digest]);
   if (app !== pendingSoloComposerApp || sha256 !== draft || currentConversationKey() !== key) return;
+  const root = conversationMessageRoot();
+  const current = root && getMessageUnits('user', root);
+  if (!current || current.length !== 1 || current[0] !== unit || conflictingPaneSource(root, unit)) return;
   try {
     sessionStorage.setItem(soloAppBindingKey, JSON.stringify({
       key, turnKey, sha256, rendered, id: app.id, name: app.name}));
@@ -668,7 +671,10 @@ async function bindSoloComposerApp(key, users) {
 
 async function verifiedSoloWakeApp(origin, key) {
   if (currentConversationKey() !== key) throw new Error('SOLO_WAKE_CONVERSATION_CHANGED');
-  const users = getMessageUnits('user');
+  const root = conversationMessageRoot();
+  if (!root) throw new Error('SOLO_WAKE_PANE_UNVERIFIED');
+  const users = getMessageUnits('user', root);
+  if (conflictingPaneSource(root, users[0])) throw new Error('SOLO_WAKE_PANE_UNVERIFIED');
   await bindSoloComposerApp(key, users);
   let app;
   try { app = JSON.parse(sessionStorage.getItem(soloAppBindingKey)); } catch (_) {}

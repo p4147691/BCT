@@ -78,6 +78,8 @@ async def scan(scenario, *, armed=True):
                 return {**reply, "ok": False, "error": PRIVATE + ":" + KEYS[7]}
             if scenario == "identity_error":
                 return {**reply, "ok": False, "error": "READ_LATEST_ASSISTANT_IDENTITY_MISMATCH"}
+            if scenario in ("pane_unverified", "pane_changed"):
+                return {**reply, "ok": False, "error": "READ_LATEST_ASSISTANT_" + scenario.upper()}
             if scenario == "wrong_chat":
                 return {**reply, "conversationKey": KEYS[2]}
             if scenario == "empty_reply":
@@ -119,6 +121,8 @@ class SoloCandidateReadErrorTests(unittest.IsolatedAsyncioTestCase):
             "duplicate_tab": "DELAYED_TARGET_NOT_EXACT", "state_pipe": "RCC_PIPE_UNAVAILABLE",
             "access": "RCC_PAGE_ACCESS_DENIED", "read_timeout": "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH",
             "identity_error": "READ_LATEST_ASSISTANT_IDENTITY_MISMATCH",
+            "pane_unverified": "READ_LATEST_ASSISTANT_PANE_UNVERIFIED",
+            "pane_changed": "READ_LATEST_ASSISTANT_PANE_CHANGED",
             "wrong_chat": "READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH",
             "unknown_error": "RCC_READ_ERROR_UNCLASSIFIED", "empty_reply": "RCC_READ_NO_ENVELOPE",
             "unknown_state_transport": "RCC_TRANSPORT_ERROR",

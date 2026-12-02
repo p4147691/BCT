@@ -359,16 +359,19 @@ if (message.type === 'relay:readLatestAssistant') {
     if (!expectedConversationKey || actualConversationKey !== expectedConversationKey) {
       return { ok: false, error: 'READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH' };
     }
-    const node = lastAssistantNode();
+    const root = conversationMessageRoot();
+    if (!root) return {ok: false, error: 'READ_LATEST_ASSISTANT_PANE_UNVERIFIED'};
+    const assistantUnits = getMessageUnits('assistant', root);
+    const node = assistantUnits.at(-1);
     const responseText = node ? messageUnitText(node, 'assistant') : '';
     if (responseText.length > 12000) {
       return { ok: false, error: 'READ_LATEST_ASSISTANT_TOO_LARGE' };
     }
     const generating = isGenerating();
-    const terminal = !generating && (!!node && hasCompletionAction());
-    const assistantUnits = getAssistantNodes();
-    const userUnits = getMessageUnits('user');
+    const terminal = !generating && (!!node && hasCompletionAction(node));
+    const userUnits = getMessageUnits('user', root);
     const latestUserUnit = userUnits.length ? userUnits[userUnits.length - 1] : null;
+    if (conflictingPaneSource(root, latestUserUnit)) return {ok: false, error: 'READ_LATEST_ASSISTANT_PANE_UNVERIFIED'};
     const sourceUserUnit = node ? userUnits.filter((unit) =>
       !!(unit.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
     ).at(-1) : null;
@@ -404,14 +407,14 @@ if (message.type === 'relay:readLatestAssistant') {
     const responseTurnKey = turn?.getAttribute('data-turn-key')
       || turn?.getAttribute('data-content-search-turn-key')
       || turn?.getAttribute('data-testid') || '';
-    const composer = document.querySelector(
+    const composer = root === document ? document.querySelector(
       '#prompt-textarea, div[contenteditable="true"][data-virtualkeyboard="true"], '
       + 'textarea[name="prompt-textarea"], form div[contenteditable="true"][role="textbox"]'
-    );
+    ) : getEditor();
     const composerReady = !!(composer
       && !composer.disabled && composer.getAttribute('aria-disabled') !== 'true'
       && !composer.closest('[inert]'));
-    const latestTurn = getConversationTurns().at(-1);
+    const latestTurn = getConversationTurns(root).at(-1);
     const latestUserTurnCompleted = !!(latestUserUnit && latestTurn?.contains(latestUserUnit)
       && turnCompletionState(latestTurn) === 'complete'
       && !generating && composerReady && !turnGenerationInterrupted(latestTurn)
@@ -428,6 +431,10 @@ if (message.type === 'relay:readLatestAssistant') {
     const submitState = message.captureFirstSubmit === true ? firstSubmitObservation() : '';
     const progress = message.verifySoloProgress === true && !terminal && latestUserUnit
       ? await visibleSoloProgressSha256(latestUserUnit, assistantUnits) : '';
+    const responseSha256 = responseText ? await newChatTextSha256(responseText) : '';
+    if (currentConversationKey() !== actualConversationKey || conversationMessageRoot() !== root) {
+      return {ok: false, error: 'READ_LATEST_ASSISTANT_PANE_CHANGED'};
+    }
     return {
       ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
       ...(recovery && {firstSubmitRecovery: recovery}),
@@ -442,7 +449,7 @@ if (message.type === 'relay:readLatestAssistant') {
       responseSourceUserTextOccurrenceCount,
       responseTurnCount: assistantUnits.length,
       responseText,
-      responseSha256: responseText ? await newChatTextSha256(responseText) : '',
+      responseSha256,
       responseLength: responseText.length,
       observedAt: Date.now(),
     };

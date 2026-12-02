@@ -45,7 +45,35 @@ function getEditor() {
   return null;
 }
 
+// ChatGPT can leave a complete former pane mounted under a display:none shell.
+// Apply visibility only to the pane and its ancestors. Individual turns in the
+// current pane may be collapsed, virtualized or outside the viewport.
+function conversationMessageRoot() {
+  const selector = 'main,[role="main"]';
+  const panes = [...document.querySelectorAll(selector)];
+  if (!panes.length) return document;
+  const shown = panes.filter(pane => {
+    for (let node = pane; node; node = node.parentElement) {
+      if (getComputedStyle(node).display === 'none') return false;
+    }
+    return true;
+  });
+  if (shown.length !== 1) return null;
+  if (panes.length === 1) return document;
+  const active = shown[0];
+  // A nested inactive pane or an unowned message cannot safely be
+  // distinguished from a genuine second turn with this layout.
+  if (panes.some(other => other !== active && active.contains(other))) return null;
+  const evidence = ':is([data-turn-key],[data-content-search-turn-key],[data-testid^="conversation-turn-"],'
+    + '[data-message-author-role],[data-user-message-bubble="true"],[data-markdown-text-style="assistant-message"],'
+    + '[data-content-search-unit-key],[data-chatgpt-search-unit-key])';
+  if (document.querySelector(evidence + ':not(main,[role="main"],main *,[role="main"] *)')) return null;
+  return active;
+}
+
 function conversationObserveRoot() {
+  const root = conversationMessageRoot();
+  if (root !== document) return root;
 
   const main = document.querySelector('main') || document.querySelector('[role="main"]');
 
@@ -105,7 +133,7 @@ function messageUnitRole(node) {
 }
 
 
-function getMessageUnits(role, root = document) {
+function getMessageUnits(role, root = conversationMessageRoot() || document) {
   const selectors = role === 'assistant'
     ? ['[data-message-author-role="assistant"]', '[data-content-search-unit-key$=":assistant"]', '[data-chatgpt-search-unit-key$=":assistant"]', '[data-markdown-text-style="assistant-message"]']
     : ['[data-message-author-role="user"]', '[data-content-search-unit-key$=":user"]', '[data-chatgpt-search-unit-key$=":user"]', '[data-user-message-bubble="true"]'];
@@ -124,10 +152,10 @@ function getMessageUnits(role, root = document) {
 }
 
 
-function getConversationTurns() {
+function getConversationTurns(root = conversationMessageRoot() || document) {
   const seen = new Set();
   const turns = [];
-  for (const node of document.querySelectorAll('[data-turn-key], [data-content-search-turn-key], [data-testid^="conversation-turn-"]')) {
+  for (const node of root.querySelectorAll('[data-turn-key], [data-content-search-turn-key], [data-testid^="conversation-turn-"]')) {
     const keyedDescendants = Array.from(node.querySelectorAll?.('[data-turn-key]') || []);
     const turn = node.matches('[data-turn-key]')
       ? node
@@ -142,7 +170,7 @@ function getConversationTurns() {
   // already represented by a turn; exact-text/uniqueness gates still apply.
   const wrapperSelector =
     '[data-turn-key], [data-content-search-turn-key], [data-testid^="conversation-turn-"]';
-  for (const unit of document.querySelectorAll(
+  for (const unit of root.querySelectorAll(
     '[data-content-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":user"]'
   )) {
     if (!unit.matches('[data-content-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":user"]')
@@ -198,6 +226,20 @@ function messageUnitText(node, role) {
   return RelayCore.normalizeMessageText(content.innerText || content.textContent || '');
 }
 
+
+// A bare mirror or the same durable key may describe the current turn.
+// A different keyed copy could instead be a second submitted instruction.
+function conflictingPaneSource(root, unit) {
+  if (root === document || !unit) return false;
+  const text = messageUnitText(unit, 'user');
+  const key = messageUnitIdentity(unit);
+  const copies = getMessageUnits('user', document).filter(other =>
+    !root.contains(other) && messageUnitText(other, 'user') === text);
+  return copies.length > 1 || copies.some(other => {
+    const otherKey = messageUnitIdentity(other);
+    return otherKey && otherKey !== key;
+  });
+}
 
 function getAssistantNodes() {
 
@@ -266,8 +308,7 @@ const turnWrapperSelector = '[data-turn-key],[data-content-search-turn-key],[dat
 const copyActionSelector = 'button[data-testid*="copy"],button[aria-label="Copy"],'
   + 'button[aria-label="복사"],button[aria-label="복사하기"]';
 
-function hasCompletionAction() {
-  const node = lastAssistantNode();
+function hasCompletionAction(node = lastAssistantNode()) {
   const scope = node?.closest(turnWrapperSelector) || node?.parentElement || node;
   return !!scope?.querySelector(copyActionSelector);
 }
@@ -867,7 +908,13 @@ function sampleFirstSubmit() {
   if (key) record.key = key;
   if (temporary) record.temporary = temporary;
   if (record.pending.size > 24) return forgetFirstSubmit('PENDING_LIMIT');
-  const users = getMessageUnits('user');
+  const root = conversationMessageRoot();
+  if (!root) return forgetFirstSubmit('CONVERSATION_PANE_UNVERIFIED');
+  const priorPane = record.pane?.deref();
+  if (root !== document && priorPane?.isConnected && priorPane !== root) {
+    return forgetFirstSubmit('CONVERSATION_PANE_CHANGED');
+  }
+  const users = getMessageUnits('user', root);
   const keyed = users.filter(unit => messageUnitIdentity(unit));
   const bare = users.filter(unit => !messageUnitIdentity(unit));
   if (bare.length > 1) return forgetFirstSubmit('EXTRA_USER_NODE');
@@ -883,7 +930,11 @@ function sampleFirstSubmit() {
   const terminalReason = firstSubmitTerminalReason(turn || record.turn, keyed.length === 1 ? keyed[0] : null, !!key);
   if (terminalReason) return forgetFirstSubmit(terminalReason);
   if (record.replacement && key && !users.length) record.replacement.sawEmpty = true;
-  if (turn) record.turn = turn;
+  if (turn) {
+    record.turn = turn;
+    const pane = keyed[0].closest('main,[role="main"]');
+    if (pane) record.pane = new WeakRef(pane);
+  }
   for (const unit of users) {
     record.seen.add(unit);
     unit.querySelectorAll(submitUserSelector).forEach(child => record.seen.add(child));
@@ -915,8 +966,15 @@ function sampleFirstSubmit() {
 function firstSubmitMutations(changes) {
   const record = firstSubmit;
   if (!record) return;
+  const root = conversationMessageRoot();
+  if (!root) return forgetFirstSubmit('CONVERSATION_PANE_UNVERIFIED');
   let relevant = false;
   for (const change of changes) {
+    if (root !== document) {
+      const target = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
+      const pane = target?.closest('main,[role="main"]');
+      if (pane && pane !== root) continue;
+    }
     if (change.type === 'attributes' || change.target.parentElement?.closest(submitUserSelector)
         || change.target.closest?.(submitUserSelector)) relevant = true;
     for (const node of change.removedNodes) {
@@ -990,7 +1048,9 @@ function observeFirstSubmitEvent(event) {
       || !event.target.closest('[contenteditable="true"],textarea')) return;
   if (typeof resetPendingSoloApp === 'function') resetPendingSoloApp();
   if (firstSubmit) return forgetFirstSubmit('SECOND_SUBMIT');
-  if (firstSubmitAttempted || location.pathname !== '/' || getMessageUnits('user').length || getAssistantNodes().length) return;
+  if (firstSubmitAttempted || location.pathname !== '/') return;
+  const root = conversationMessageRoot();
+  if (!root || getMessageUnits('user', root).length || getMessageUnits('assistant', root).length) return;
   const editors = [...document.querySelectorAll('[contenteditable="true"]')].filter(isUsableEditor);
   if (editors.length !== 1) return;
   const editor = editors[0];

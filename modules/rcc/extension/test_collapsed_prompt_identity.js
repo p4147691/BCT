@@ -97,7 +97,8 @@ function slice(source, start, end) {
   assert(i >= 0 && j > i, `missing source boundary ${start}`);
   return source.slice(i, j);
 }
-vm.runInContext(slice(content, 'function canonicalMessageUnit(', 'function getAssistantNodes(')
+vm.runInContext(slice(content, 'function conversationMessageRoot(', 'function conversationObserveRoot(')
+  + slice(content, 'function canonicalMessageUnit(', 'function getAssistantNodes(')
   + slice(content, 'function turnUserText(', 'function isVisible(')
   + ';globalThis.api={getConversationTurns,messageUnitText,messageUnitIdentity,turnUserText,resolveRoutedTurn,exactUserTurnsBySubmittedSha256,exactSubmittedSourceForUnit};', context);
 const directContext = vm.createContext({RelayCore, isChatTab: () => true,

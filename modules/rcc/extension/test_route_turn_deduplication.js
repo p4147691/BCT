@@ -5,7 +5,7 @@ const source = fs.readFileSync('content/conversation_dom.js', 'utf8');
 const messageBegin = source.indexOf('function canonicalMessageUnit(');
 const messageEnd = source.indexOf('function messageUnitRole(', messageBegin);
 assert(messageBegin >= 0 && messageEnd > messageBegin);
-const begin = source.indexOf('function getConversationTurns()');
+const begin = source.indexOf('function getConversationTurns(');
 const end = source.indexOf('function turnIdentity(', begin);
 assert(begin >= 0 && end > begin);
 
@@ -39,7 +39,7 @@ const getConversationTurns = new Function(
   source.slice(begin, end) + '\nreturn getConversationTurns;'
 )(document, FakeElement);
 
-const turns = getConversationTurns();
+const turns = getConversationTurns(document);
 assert.strictEqual(turns.length, 1, 'nested wrappers must resolve to one logical turn');
 assert.strictEqual(turns[0], logicalTurn, 'data-turn-key is the canonical routed turn');
 
