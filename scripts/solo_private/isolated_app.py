@@ -37,6 +37,8 @@ from bct.features.files import FileReadFeature
 from bct.features.rcc import BrowserFeature, _RCC_PUBLIC_TO_NATIVE_COMMAND
 from bct.features.tests import TestFeature
 from bct.integrations.rcc import NamedPipeRelayClient
+from bct.loop_recipe_contracts import LoopContractError
+from bct.solo_start_recovery import SoloStartRecovery, recovery_message
 from bct.loop_turns import LoopTurnRunner, LoopTurns
 from bct.mcp_server import build_mcp
 from bct.send_delayed_message import SendDelayedMessageService, _rcc_submitted_text_sha256
@@ -118,7 +120,9 @@ def live_roster(store):
 
 
 class PrivateRcc:
-    def __init__(self):
+    def __init__(self, store, recovery):
+        self.store = store
+        self.recovery = recovery
         self.native=NamedPipeRelayClient()
 
     def request(self, **kw):
@@ -141,11 +145,22 @@ class PrivateRcc:
         if command=="send-to-tab":
             if not app_wake or not extra.get("soloWakeOrigin"):
                 raise ValueError("PRIVATE_UNBOUND_WAKE_FORBIDDEN")
-            first=phase()["turn"]
-            if (not first or first["turn"]!=2 or first["state"]!="PREPARING" or
-                first["send_operation_id"]!=rid or OP_ID.get()!=rid or extra.get("workId")!=WORK):
+            if OP_ID.get() != rid or extra.get("workId") != WORK:
+                raise ValueError("PRIVATE_WAKE_OPERATION_NOT_BOUND")
+            work = self.store.get_work(WORK)
+            resume = self.recovery.record(work) if self.recovery else None
+            first = phase()["turn"]
+            if resume and rid == resume["operation_id"]:
+                if (first or extra.get("soloWakeOrigin") != self.recovery.origin_for_send(rid, extra, kw["text"], kw["instance_id"])
+                        or self.recovery.target(resume)["instance_id"] != kw["instance_id"]):
+                    raise ValueError("PRIVATE_START_WAKE_NOT_RESERVED")
+                reservation = "native-start-wake-reservation.json"
+            elif (first and first["turn"] == 2 and first["state"] == "PREPARING"
+                  and first["send_operation_id"] == rid):
+                reservation = "native-wake-reservation.json"
+            else:
                 raise ValueError("PRIVATE_WAKE_NOT_THE_RESERVED_SECOND_TURN")
-            with (ROOT/"native-wake-reservation.json").open("x",encoding="utf-8") as reserve:
+            with (ROOT/reservation).open("x",encoding="utf-8") as reserve:
                 json.dump(dict(operation_id=rid,conversation_key=key,at_ns=time.time_ns(),
                     payload_sha256=_rcc_submitted_text_sha256(kw["text"])),reserve)
         audit("rcc", event="requested", wire_command=wire,command=command,request_id=rid,read_stage=READ_STAGE.get())
@@ -157,19 +172,29 @@ class PrivateRcc:
         fields={k:reply[k] for k in (*FIELDS, "firstSubmitObservation") if k in reply}
         projected=[]
         adapted=reply
-        if (command=="read-latest-assistant" and reply.get("ok") and reply.get("conversationKey")==key
-                and (reply.get("tabId"),reply.get("windowId"))==(scope["tab_id"],scope["window_id"])
-                and reply.get("latestUserTextOccurrenceCount")==1
-                and re.fullmatch(r"[0-9a-f-]{36}:0:user",str(reply.get("latestUserTurnKey")))
-                and reply.get("latestUserSha256") in scope["decorated_hashes"]):
-            adapted=dict(reply)
-            adapted["latestUserSha256"]=scope["source_sha"]
-            projected.append("latestUserSha256")
-            if (reply.get("responseSourceUserTurnKey")==reply["latestUserTurnKey"] and
-                    reply.get("responseSourceUserSha256")==reply["latestUserSha256"] and
-                    reply.get("responseSourceUserTextOccurrenceCount")==1):
-                adapted["responseSourceUserSha256"]=scope["source_sha"]
-                projected.append("responseSourceUserSha256")
+        if (command == "read-latest-assistant" and reply.get("ok") and reply.get("conversationKey") == key
+                and (reply.get("tabId"), reply.get("windowId")) == (scope["tab_id"], scope["window_id"])
+                and type(reply.get("latestUserTextOccurrenceCount")) is int and reply["latestUserTextOccurrenceCount"] == 1
+                and private_source.TURN.fullmatch(str(reply.get("latestUserTurnKey")))):
+            plain = None
+            if reply.get("latestUserSha256") in scope["decorated_hashes"]:
+                plain = scope["source_sha"]
+            elif self.recovery:
+                row = self.recovery.record(self.store.get_work(WORK))
+                if row and reply["latestUserTurnKey"] != row["original_key"]:
+                    expected = recovery_message(row["ticket"])
+                    hashes = {_rcc_submitted_text_sha256(scope["app"] + sep + expected) for sep in ("", " ", "\n", "\n\n")}
+                    if reply.get("latestUserSha256") in hashes:
+                        self.recovery.applied(self.store.get_work(WORK))
+                        plain = row["wake_sha"]
+            if plain:
+                adapted = dict(reply, latestUserSha256=plain)
+                projected.append("latestUserSha256")
+                if (reply.get("responseSourceUserTurnKey") == reply["latestUserTurnKey"]
+                        and reply.get("responseSourceUserSha256") == reply["latestUserSha256"]
+                        and reply.get("responseSourceUserTextOccurrenceCount") == 1):
+                    adapted["responseSourceUserSha256"] = plain
+                    projected.append("responseSourceUserSha256")
         audit("rcc",event="returned", wire_command=wire, command=command, request_id=rid, raw=fields, read_stage=READ_STAGE.get(),
               projected_private_chip_fields=projected, forwarded_source_sha=adapted.get("latestUserSha256"),
               error_code=safe_code(reply.get("error")))
@@ -216,7 +241,9 @@ async def build_private_app():
     DB.parent.mkdir(exist_ok=True)
     store=Store(DB)
     operations=TracedOperations(store=store,policy=Policy(room.TREE/"bct.toml"))
-    browser=BrowserFeature(PrivateRcc(),store=store)
+    recovery = SoloStartRecovery(store) if (ROOT / "startup-recovery.json").is_file() else None
+    browser=BrowserFeature(PrivateRcc(store, recovery),store=store)
+    browser.solo_start_recovery = recovery
     for feature in (browser,ConversationNetworkUpdateFeature(store),FileReadFeature(store),TestFeature()):
         operations.register(feature)
     try:
@@ -229,7 +256,7 @@ async def build_private_app():
     def snapshot():
         return live_roster(store)
     runner=LoopTurnRunner(service,turns,snapshot)
-    server=build_mcp(SimpleNamespace(store=store,operations=operations),status_provider=snapshot)
+    server=build_mcp(SimpleNamespace(store=store,operations=operations,solo_start_recovery=recovery),status_provider=snapshot)
     allowed={"bct_loop_recipe","bct_test","bct_scoped_read"}
     for tool in await server.list_tools():
         if tool.name not in allowed:
@@ -261,7 +288,59 @@ async def build_private_app():
               terminal=reply.get("terminal"), status=outcome["status"])
         return outcome
 
+    def read_bound(scope, key):
+        return service.latest(instance_id=scope["instance_id"], conversation_key=key,
+                              expected_attachment=(scope["session_id"], scope["tab_id"], scope["window_id"]),
+                              capture_first_submit=True, verify_solo_progress=True)
+
+    def observe_start():
+        # Driven by the BCT observer even if ChatGPT has never called a tool.
+        # The single-submit reservation is made while the selected tab is blank.
+        if (not (ROOT / "single-submission-reservation.json").exists() or phase()["turn"]
+                or (ROOT / "startup-observer-stop.json").exists()):
+            return
+        work = store.get_work(WORK)
+        if recovery.record(work):
+            return
+        scope = room.load("scope.json")
+        private_source.canonical_arguments({}, scope, room.load("single-submission-reservation.json"))
+        def stop(code, reply=None):
+            room.save("startup-observer-stop.json", dict(error=code, request_id=(reply or {}).get("requestId"),
+                                                        observed_at=(reply or {}).get("observedAt"), at_ns=time.time_ns()))
+        if time.time_ns() // 1_000_000 >= scope["at_ms"] + 600_000:
+            stop("SOLO_START_RESERVATION_EXPIRED")
+            return
+        if not (ROOT / "bound-chat.json").exists():
+            session, tab, _ = room.tab_state(scope["instance_id"], scope["tab_id"])
+            if (session, tab.get("windowId")) != (scope["session_id"], scope["window_id"]):
+                stop("PRIVATE_ATTACHMENT_CHANGED")
+                return
+            if tab.get("url", "").split("?")[0].split("#")[0].rstrip("/") == "https://chatgpt.com":
+                return
+        if not (ROOT / "bound-chat.json").exists():
+            snapshot()
+        key = room.load("bound-chat.json")["conversation_key"]
+        target = {field:scope[field] for field in ("instance_id", "session_id", "tab_id", "window_id")}
+        target["conversation_key"] = key
+        try:
+            result = recovery.observe_before_first_watch(work, target, scope["source_sha"], scope["at_ms"], snapshot,
+                        lambda route: read_bound(scope, route["conversation_key"]), operations)
+        except LoopContractError as error:
+            if str(error) in {"PRIVATE_SOURCE_NOT_UNIQUE", "PRIVATE_SOURCE_RENDERED_HASH_MISMATCH",
+                              "SOLO_START_DELIVERY_TARGET_CHANGED", "SOLO_START_RESERVATION_EXPIRED"}:
+                stop(str(error))
+            raise
+        if result:
+            audit("startup-observer", event="dispatch", result=result, conversation_key=key)
+
     def observe_pending():
+        if recovery:
+            stage = READ_STAGE.set("autonomous_before_first_watch")
+            try:
+                observe_start()
+            finally:
+                READ_STAGE.reset(stage)
+            return
         # Only an issued, unexpired reservation can trigger a read. This observer
         # may confirm identity after an MCP call ends; it cannot start a Loop.
         if not DB.with_name("source-wait.sqlite").exists():
@@ -303,34 +382,64 @@ async def build_private_app():
                 for field in ("conversation_key", "manager_conversation_key"):
                     if arguments.get(field) and arguments[field] != key:
                         raise ValueError("PRIVATE_SOURCE_CONVERSATION_MISMATCH")
-                wait = source_wait(scope, key)
-                if action == "prepare_solo":
-                    ticket = arguments.get("continuation_id", "")
-                    if not isinstance(ticket, str) or not ticket.isascii() or len(ticket) > 128:
-                        raise ValueError("PRIVATE_SOURCE_TICKET_MISMATCH")
-
-                    def poll_source():
-                        with source_lock:
-                            return read_source(wait, scope, ticket)
-
-                    stage = READ_STAGE.set("separate_before_prepare")
+                work = store.get_work(WORK)
+                resumed = recovery.for_instruction(work, arguments["instruction_text"]) if recovery else None
+                if resumed:
+                    if key != recovery.target(resumed)["conversation_key"]:
+                        raise ValueError("PRIVATE_SOURCE_CONVERSATION_MISMATCH")
+                    if action == "prepare_solo":
+                        recovery.check_ticket(resumed, arguments.get("continuation_id"))
+                    elif not resumed["trigger_key"]:
+                        raise ValueError("PRIVATE_SOURCE_PREPARE_REQUIRED")
+                    wait_target = private_source.BoundTurn(key, scope["tab_id"], scope["window_id"],
+                                                           resumed["wake_sha"], resumed["terminal_at"])
+                    stage = READ_STAGE.set("separate_start_wake_before_core")
                     try:
-                        outcome = await asyncio.to_thread(poll_source)
-                        # Return the first pending result immediately so assistant prose can render.
-                        # Subsequent tool calls wait briefly without busy-looping the model.
-                        deadline = time.monotonic() + 9
-                        while ticket and outcome["status"] == "SOURCE_PENDING" and time.monotonic() < deadline:
-                            await asyncio.sleep(1.5)
-                            outcome = await asyncio.to_thread(poll_source)
+                        reply = await asyncio.to_thread(read_bound, scope, key)
+                        wake_key = wait_target.read_key(reply)
+                        if not wake_key:
+                            outcome = {"status": "SOURCE_PENDING", "next_action":
+                                       "The app is checking this wake in the current conversation. Present a short "
+                                       "progress update and repeat this tool call with the same original request and recovery number."}
+                            audit("chatgpt-calls", event="returned", action=action, status=outcome["status"],
+                                  core_called=False, db_phase=phase())
+                            return CallToolResult(content=[TextContent(type="text", text=json.dumps(outcome))],
+                                                  structured_content=outcome)
+                        if wake_key == resumed["original_key"] or (resumed["trigger_key"] and wake_key != resumed["trigger_key"]):
+                            raise ValueError("SOLO_START_WAKE_TURN_CHANGED")
+                        witness_token = WITNESS.set((wait_target, wake_key, reply["observedAt"]))
+                        arguments = {k:v for k,v in arguments.items() if k != "continuation_id"}
                     finally:
                         READ_STAGE.reset(stage)
-                    if outcome["status"] != "READY":
-                        audit("chatgpt-calls", event="returned", action=action, status=outcome["status"],
-                              core_called=False, db_phase=phase())
-                        return CallToolResult(content=[TextContent(type="text", text=json.dumps(outcome,
-                            ensure_ascii=False))], structured_content=outcome)
-                    arguments = {k:v for k,v in arguments.items() if k != "continuation_id"}
-                witness_token = WITNESS.set(wait.start_witness())
+                else:
+                    wait = source_wait(scope, key)
+                    if action == "prepare_solo":
+                        ticket = arguments.get("continuation_id", "")
+                        if not isinstance(ticket, str) or not ticket.isascii() or len(ticket) > 128:
+                            raise ValueError("PRIVATE_SOURCE_TICKET_MISMATCH")
+
+                        def poll_source():
+                            with source_lock:
+                                return read_source(wait, scope, ticket)
+
+                        stage = READ_STAGE.set("separate_before_prepare")
+                        try:
+                            outcome = await asyncio.to_thread(poll_source)
+                            # Return the first pending result immediately so assistant prose can render.
+                            # Subsequent tool calls wait briefly without busy-looping the model.
+                            deadline = time.monotonic() + 9
+                            while ticket and outcome["status"] == "SOURCE_PENDING" and time.monotonic() < deadline:
+                                await asyncio.sleep(1.5)
+                                outcome = await asyncio.to_thread(poll_source)
+                        finally:
+                            READ_STAGE.reset(stage)
+                        if outcome["status"] != "READY":
+                            audit("chatgpt-calls", event="returned", action=action, status=outcome["status"],
+                                  core_called=False, db_phase=phase())
+                            return CallToolResult(content=[TextContent(type="text", text=json.dumps(outcome,
+                                ensure_ascii=False))], structured_content=outcome)
+                        arguments = {k:v for k,v in arguments.items() if k != "continuation_id"}
+                    witness_token = WITNESS.set(wait.start_witness())
             if name in {"bct_test","bct_scoped_read"}:
                 if arguments.get("work_id")!=WORK:
                     raise ValueError("PRIVATE_WORK_MISMATCH")
@@ -393,7 +502,7 @@ async def main():
     if sys.argv[1:]==["--check"]:
         print(json.dumps({"tools":sorted(t.name for t in await server.list_tools()),"phase":phase(),"running":False}))
         return
-    assert sys.argv[1:]==["--stdio"]
+    assert sys.argv[1:] in (["--stdio"], ["--observe"])
     async def poll():
         while True:
             try:
@@ -404,6 +513,14 @@ async def main():
             except Exception as exc:
                 audit("runner",kind=type(exc).__name__,code=safe_code(exc))
             await asyncio.sleep(2)
+    if sys.argv[1:] == ["--observe"]:
+        if not (ROOT / "startup-recovery.json").is_file():
+            raise ValueError("PRIVATE_STANDALONE_OBSERVER_NOT_RESERVED")
+        await poll()
+        return
+    if (ROOT / "startup-recovery.json").is_file():
+        await server.run_stdio_async()
+        return
     task=asyncio.create_task(poll())
     try:
         await server.run_stdio_async()

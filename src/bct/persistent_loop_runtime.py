@@ -427,9 +427,15 @@ class PersistentLoopCoordinator:
         capture = SoloSourceCapture.armed(self.runtime.bct.store.path, work_id) if capture_source else None
         if capture and origin:
             capture.record["action"] = "start_solo_source_confirmation"
+        recovery = getattr(self.runtime.bct, "solo_start_recovery", None) if solo else None
+        resumed = recovery.for_instruction(work, instruction.strip()) if recovery else None
+        observed_instruction = instruction.strip()
+        if resumed:
+            from bct.solo_start_recovery import recovery_message
+            observed_instruction = recovery_message(resumed["ticket"])
         try:
             manager, source, turn_key = await self.resolve_start_manager(
-                instruction.strip(), capture=capture, solo=solo, origin=origin,
+                observed_instruction, capture=capture, solo=solo, origin=origin,
                 confirmation_work=work if solo and capture_source and not origin else None)
         except SoloOriginRequired as pending:
             result = {**pending.result, "work_id": work_id}
@@ -447,6 +453,13 @@ class PersistentLoopCoordinator:
         source_sha = _rcc_submitted_text_sha256(source)
         payload = [1, work.work_id, work.owner_principal_id, work.assignment_epoch,
                    manager, turn_key, source_sha]
+        if resumed:
+            if source_sha != resumed["wake_sha"]:
+                raise LoopContractError("SOLO_START_WAKE_HASH_CHANGED")
+            recovery.remember_trigger(resumed, manager, turn_key)
+            trigger = {"operation_id": resumed["operation_id"], "turn_key": turn_key, "sha256": source_sha}
+            source, turn_key, source_sha = instruction.strip(), resumed["original_key"], resumed["original_sha"]
+            payload.extend([resumed["operation_id"], turn_key, source_sha])
         if solo:
             payload.append("solo")
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32]
@@ -454,6 +467,8 @@ class PersistentLoopCoordinator:
                 "entry_context_id": "loop-entry-" + digest, "manager": manager, "solo": solo,
                 "instruction_text": source, "source_user_turn_key": turn_key,
                 "source_user_sha256": source_sha}
+        if resumed:
+            result["startup_wake"] = trigger
         if solo:
             result["next_action"] = SOLO_START_GUIDANCE
         if capture:
@@ -475,6 +490,7 @@ class PersistentLoopCoordinator:
         if initial_plan is not None:
             LoopTurns.normalize_initial_plan(initial_plan, conditions)
         confirmation = None
+        trigger = None
         if entry_context_id:
             origin = None
             if solo and re.fullmatch(r"loop-origin-[a-f0-9]{32}", entry_context_id):
@@ -487,6 +503,7 @@ class PersistentLoopCoordinator:
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
             manager, source, turn_key = (prepared["manager"], prepared["instruction_text"],
                                          prepared["source_user_turn_key"])
+            trigger = prepared.get("startup_wake")
             if origin:
                 self.runtime.solo_origins.get(self.commands._owned_work(work_id), entry_context_id)
                 confirmation = {"status": "VERIFIED", "source_user_turn_key": turn_key,
@@ -499,7 +516,9 @@ class PersistentLoopCoordinator:
         if len(source) > 12000:
             raise LoopContractError("LOOP_CONTEXT_TOO_LONG")
         manager_key = manager["conversation_key"]
-        suffix = entry_run_suffix(work_id, manager_key, turn_key, _rcc_submitted_text_sha256(source))
+        suffix = entry_run_suffix(work_id, manager_key,
+                                  trigger["turn_key"] if trigger else turn_key,
+                                  trigger["sha256"] if trigger else _rcc_submitted_text_sha256(source))
         loop_id, task_id, project_id = (f"loop-{kind}-{suffix}" for kind in ("run", "task", "project"))
         turns = LoopTurns(self.runtime.bct.store)
         saved = await asyncio.to_thread(self.commands.status, loop_id=loop_id)

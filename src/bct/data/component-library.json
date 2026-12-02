@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "8e123eb4304d1436dcd3f9b891fa2f4b1f1be22b8143e7e482e2a9f45bbd18c6",
+  "source_fingerprint": "b5d2e79372b54726a9acfd38a75946b4fc60651880fbd4a9beab0b0b0efc2808",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "1c6a622adc2e058ab2dac596fe9d41897c5ea4ae4a6d371afbd4c53ed8db092f",
+    "docs/component-library.v1.json": "031ab9798d7f837e893a24a8281b66e6ec4d584c7de7cd87a8370ba34d9fc07d",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -22,6 +22,7 @@
     "modules/rcc/extension/content/simple_relay_executor.js": "fe14efa397a22b4173e57e7a015970f89fa5ddab9aea4c5c1d68597f812577db",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
+    "scripts/solo_private/isolated_app.py": "f64528616e949f755e1ac0c9cba9169cf50d96f1e6a09389117bf047227a0ca2",
     "src/bct/chain_direction.py": "7e67f9363912288da1dd0d2777a6a5193c708d9a7579fa6d8e1693bb018be68f",
     "src/bct/chain_entry_policy.py": "2f8b585702ed615deb83598fbb5755cb62315ad9e9454fe2caa2c8fdd28d7ecf",
     "src/bct/chain_execution_plan.py": "da98ae2aa5efa9593b9a748856e33fe9140d92c5bc45671105b402517988c61f",
@@ -44,7 +45,7 @@
     "src/bct/features/file_discovery.py": "2d42efd6c8e1f6e80902d2a7e28a1921b9bd01675f087616906975bbf1d2e1e8",
     "src/bct/features/files.py": "bf0b58e5e87e96526fa5877093ea0b54df80b3a42a3aab1032b8c4204442a41b",
     "src/bct/features/owned_extension_action.py": "6c164bfb0cacf132940f16c15dfc9f653937b48a91d5e3e3ba648ad07e4bfa15",
-    "src/bct/features/rcc.py": "827f31ae2974611d93eb8e828f59028b574d3487641108058850ce97b8801cac",
+    "src/bct/features/rcc.py": "7ac1f0befedf62019da08ef2c558377e9cccced1c552692f029f366ba0743074",
     "src/bct/features/snapshot.py": "a69bd0e41fa46a351573060898de1e97e3e7c8b2af121eb4a170814556a80346",
     "src/bct/features/tests.py": "83491b1dc7fc3549270bc1e08bcaa3c579233a10687357980bdc90b6e243c84e",
     "src/bct/loop_recipe_assembly.py": "dfac063ef8ad89770225e9d4e86f98743eef6cda05a6f63f81e3b32928b55078",
@@ -59,14 +60,14 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "d217a65dcdb1e43cf7e47566ef2743950c74510bdddc0a33a223d50d83ef1a85",
+    "src/bct/loop_turns.py": "ea080f53ae325a53ac80c80135bf7a9c6fbd41fbc9cfacac644a0a9284c21af2",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
     "src/bct/mcp_server.py": "cff4030e991b57cf9f518a0b65975422906916d20d7288fc15f0f0c3501f695c",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "c0aa0f7a886e34fb01f5ff59ac81a2784def0923e4c062fe8b4a843a87c288c1",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "07e2deeefc5c706f404f7d41d530be2da257a20fd4df42a16481350f10cf2603",
+    "src/bct/persistent_loop_runtime.py": "b7d9dbcd8e30b0011d1fab3a326d856b22ab525bd49bfb10211e4d5dbbc44166",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -81,6 +82,7 @@
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
     "src/bct/runtime_server.py": "227b8d0a7576dc01443fbefd45b3c7d32c1d1af9598f5c3bc934a229f1dbc32a",
     "src/bct/send_delayed_message.py": "1dd0d8552bab2b08913ce57484be1380a9cade9d806e1efac4a557fab798e4f6",
+    "src/bct/solo_start_recovery.py": "35b408b3ac35f1a01bd212017a7076467e96bc83ea0b3d7e470cd8c08d03189f",
     "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",
     "src/bct_maintenance/admission.py": "39c38ac39849e2ab832e716414fb4cf8d3ddb2ef19d0b176bb0c71c8fee72897",
@@ -1751,6 +1753,39 @@
           "tests/test_independent_maintenance.py",
           "tests/test_deployment_service.py",
           "tests/test_service_health_preflight.py"
+        ]
+      },
+      {
+        "id": "loop.solo_start_recovery",
+        "kind": "partial_recipe",
+        "maturity": "isolated",
+        "implementation": [
+          {
+            "path": "src/bct/solo_start_recovery.py",
+            "symbol": "SoloStartRecovery.dispatch"
+          },
+          {
+            "path": "scripts/solo_private/isolated_app.py",
+            "symbol": "build_private_app"
+          }
+        ],
+        "contract": "Reserve one recovery notification for a private solo conversation after two fresh RCC reads link its ended reply to the unique original. The assistant can prepare its original objective on the independently observed notification turn.",
+        "effects": [
+          "durable-operation-reservation",
+          "same-conversation-app-wake"
+        ],
+        "safety": [
+          "two-terminal-observations",
+          "exact-target-and-owner",
+          "existing-watch-or-run-fences",
+          "no-replay",
+          "no-plan-or-decision-from-observer"
+        ],
+        "used_by": [
+          "private-solo-app"
+        ],
+        "tests": [
+          "tests/test_solo_start_recovery.py"
         ]
       }
     ]

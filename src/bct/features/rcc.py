@@ -556,10 +556,15 @@ class BrowserFeature:
         kwargs["command"] = _RCC_NATIVE_TO_WIRE_COMMAND.get(command, command)
         return self.client.request(**kwargs)
 
-    def _solo_wake_origin(self, operation_id, extra, text):
+    def _solo_wake_origin(self, operation_id, extra, text, instance_id=None):
         """Bind app selection to the reserved solo send and its original Watch."""
         if not self.store or not re.fullmatch(r"loop-send-[0-9a-f]{32}", operation_id or ""):
             return None
+        recovery = getattr(self, "solo_start_recovery", None)
+        if recovery:
+            origin = recovery.origin_for_send(operation_id, extra, text, instance_id)
+            if origin:
+                return origin
         with self.store._readonly() as db:
             row = db.execute("""SELECT n.conversation_key, run.work_id, o.assignment_epoch,
                     w.context_json AS current_watch, first_watch.context_json AS first_watch
@@ -590,6 +595,10 @@ class BrowserFeature:
                 or not first.get("source_user_turn_key")
                 or not re.fullmatch(r"[0-9a-f]{64}", first.get("source_user_sha256", ""))):
             raise ConfirmedFailure("LOOP_SOLO_WAKE_ORIGIN_UNVERIFIED", release_claims=True)
+        if recovery:
+            origin = recovery.origin_for_send(operation_id, extra, text, instance_id, first_watch=first)
+            if origin:
+                return origin
         return {"turnKey": first["source_user_turn_key"], "sha256": first["source_user_sha256"]}
 
     def _self_attachment(
@@ -2767,7 +2776,7 @@ class BrowserFeature:
                 else values["command"]
             )
             if host_command == "send-to-tab":
-                origin = self._solo_wake_origin(request.operation_id, extra, values["text"])
+                origin = self._solo_wake_origin(request.operation_id, extra, values["text"], values["instance_id"])
                 if origin:
                     # Older receivers must reject the operation before touching the editor.
                     host_command = "rcc_send_solo_app_wake"

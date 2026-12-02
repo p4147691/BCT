@@ -1318,6 +1318,12 @@ class LoopTurnRunner:
                 and context.get("source_user_sha256")
                     == _rcc_submitted_text_sha256(objective["instruction_text"])):
             return True
+        recovery = getattr(getattr(self.service, "browser_feature", None), "solo_start_recovery", None)
+        if recovery and objective["solo"]:
+            work = self.turns.store.get_work(objective["work_id"])
+            resumed = recovery.for_instruction(work, objective["instruction_text"])
+            if resumed and recovery.watch_matches(resumed, context):
+                return True
         self.turns.update(row, "BLOCKED")
         return False
 
