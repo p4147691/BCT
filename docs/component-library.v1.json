@@ -971,6 +971,14 @@
           "symbol": "LoopTurns / LoopTurnRunner"
         },
         {
+          "path": "src/bct/features/rcc.py",
+          "symbol": "BrowserFeature._solo_wake_origin (bind a reserved solo wake to the first Watch)"
+        },
+        {
+          "path": "modules/rcc/extension/content/simple_relay_executor.js",
+          "symbol": "verifiedSoloWakeApp / prepareSoloWakeDraft (verify the native app selected on the original submit and at the wake click)"
+        },
+        {
           "path": "src/bct/features/tests.py",
           "symbol": "TestFeature / _executed_sources"
         },

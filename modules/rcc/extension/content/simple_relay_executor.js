@@ -262,6 +262,7 @@ async function submitEditor(editor, options = {}) {
       throw new Error('RELAY_EDITOR_FOCUS_OR_CARET_INVALID');
     }
     if (findReadySendButton(liveEditor, options) !== button) throw new Error('RELAY_SEND_BUTTON_CHANGED');
+    options.verifyAtClick?.();
     const readyAt = Date.now();
     markActivation('send-button');
     button.click();
@@ -586,6 +587,172 @@ function waitForExactUserSubmission(record, timeoutMs = 8000) {
 }
 
 
+// Only a trusted first submit can supply an app. The durable record contains
+// just the conversation/turn, the input digest and the native app identity.
+const soloAppBindingKey = 'rcc.soloAppBinding.v1';
+const soloAppLink = /^app:\/\/(asdk_app_[a-f0-9]{32})$/;
+let pendingSoloComposerApp = null;
+
+function resetPendingSoloApp() {
+  pendingSoloComposerApp = null;
+}
+
+function observeSoloAppRoute() {
+  const app = pendingSoloComposerApp;
+  if (!app) return;
+  const route = firstSubmitRoute.exec(location.pathname)?.[1];
+  if (Date.now() > app.expires || (app.key && app.key !== route)
+      || (!route && !firstSubmitTemporary.test(location.pathname))) {
+    resetPendingSoloApp();
+  } else if (route) {
+    app.key = route;
+  }
+}
+
+function soloEditorApp(editor) {
+  const chips = editor?.querySelectorAll('[app-mention-path],[data-prompt-link-href]') || [];
+  if (chips.length !== 1) return null;
+  const chip = chips[0];
+  const path = chip.getAttribute('app-mention-path');
+  const id = soloAppLink.exec(path || '')?.[1];
+  const name = chip.textContent.trim();
+  if (!id || !name || name.length > 100 || /[\r\n@]/.test(name)
+      || chip.getAttribute('contenteditable') !== 'false'
+      || chip.getAttribute('data-prompt-link-href') !== path) return null;
+  return {chip, id, name};
+}
+
+function rememberSoloComposerApp(editor) {
+  pendingSoloComposerApp = null;
+  const clone = editor.cloneNode(true);
+  const app = soloEditorApp(clone);
+  if (!app || classifyNewChatSurface().kind !== 'GENERAL_CHAT') return;
+  app.chip.remove();
+  const body = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
+  if (!body || body.length > 12000) return;
+  pendingSoloComposerApp = {id: app.id, name: app.name, digest: newChatTextSha256(body),
+    expires: Date.now() + 120000};
+}
+
+function soloWakeRenderedBody(turn, app) {
+  const bubble = turn?.matches('[data-user-message-bubble="true"]') ? turn
+    : turn?.querySelector('[data-user-message-bubble="true"]');
+  if (!bubble) return '';
+  const clone = bubble.cloneNode(true);
+  const refs = clone.querySelectorAll('[data-prompt-link-href]');
+  if (refs.length !== 1 || refs[0].getAttribute('data-prompt-link-href') !== 'app://' + app.id
+      || refs[0].textContent.trim() !== app.name) return '';
+  const link = refs[0].closest('a');
+  if (!link || link.getAttribute('href') !== '/plugins/plugin_' + app.id) return '';
+  link.remove();
+  return messageUnitText(clone, 'user');
+}
+
+async function bindSoloComposerApp(key, users) {
+  const app = pendingSoloComposerApp;
+  if (!app || !key || (app.key && app.key !== key) || users.length !== 1 || Date.now() > app.expires) return;
+  const unit = users[0];
+  const turnKey = messageUnitIdentity(unit);
+  if (!firstSubmitKey.test(turnKey)) return;
+  const body = soloWakeRenderedBody(unit, app);
+  if (!body) return;
+  const [sha256, rendered, draft] = await Promise.all([
+    newChatTextSha256(body), newChatTextSha256(messageUnitText(unit, 'user')), app.digest]);
+  if (app !== pendingSoloComposerApp || sha256 !== draft || currentConversationKey() !== key) return;
+  try {
+    sessionStorage.setItem(soloAppBindingKey, JSON.stringify({
+      key, turnKey, sha256, rendered, id: app.id, name: app.name}));
+    pendingSoloComposerApp = null;
+  } catch (_) {}
+}
+
+async function verifiedSoloWakeApp(origin, key) {
+  if (currentConversationKey() !== key) throw new Error('SOLO_WAKE_CONVERSATION_CHANGED');
+  const users = getMessageUnits('user');
+  await bindSoloComposerApp(key, users);
+  let app;
+  try { app = JSON.parse(sessionStorage.getItem(soloAppBindingKey)); } catch (_) {}
+  if (!app || app.key !== key || app.turnKey !== origin?.turnKey
+      || ![app.sha256, app.rendered].includes(origin.sha256)
+      || messageUnitIdentity(users[0]) !== app.turnKey) throw new Error('SOLO_WAKE_APP_ORIGIN_MISSING');
+  const body = soloWakeRenderedBody(users[0], app);
+  if (!body || await newChatTextSha256(body) !== app.sha256
+      || users.filter(u => soloWakeRenderedBody(u, app) === body || messageUnitText(u, 'user') === body).length !== 1) {
+    throw new Error('SOLO_WAKE_APP_ORIGIN_CHANGED');
+  }
+  return {id: app.id, name: app.name};
+}
+
+function waitForSoloPicker(read, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    let timer;
+    const observer = new MutationObserver(check);
+    function finish(value, error) {
+      observer.disconnect();
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(value);
+    }
+    function check() {
+      try {
+        const value = read();
+        if (value) finish(value);
+      } catch (err) { finish(null, err); }
+    }
+    observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true,
+      attributes: true, attributeFilter: ['app-mention-path', 'aria-hidden', 'hidden']});
+    timer = setTimeout(() => finish(null, new Error('SOLO_WAKE_APP_PICKER_TIMEOUT')), timeoutMs);
+    check();
+  });
+}
+
+async function prepareSoloWakeDraft(editor, text, record) {
+  const {soloApp: app, conversationKey: key} = record;
+  const query = '@' + app.name;
+  const current = () => {
+    if (currentConversationKey() !== key || getEditor() !== editor || isGenerating())
+      throw new Error('SOLO_WAKE_TARGET_CHANGED');
+  };
+  current();
+  setEditorText(editor, query);
+  const option = await waitForSoloPicker(() => {
+    current();
+    if (editorDraftText(editor) !== query) throw new Error('SOLO_WAKE_QUERY_CHANGED');
+    const menus = [...document.querySelectorAll('[data-mention-list-scroll-area] [data-mention-section-items]')]
+      .filter(menu => !menu.closest('article,[data-user-message-bubble="true"],[hidden],[inert]')
+        && isVisible(menu));
+    const matches = new Set(menus.flatMap(menu => [...menu.querySelectorAll('button[data-list-navigation-item][data-plugin-impression-id]')]
+      .filter(item => isVisible(item) && !item.disabled && item.getAttribute('aria-disabled') !== 'true'
+        && [...item.querySelectorAll('span')].some(label => label.textContent.trim() === app.name))));
+    if (matches.size > 1) throw new Error('SOLO_WAKE_APP_OPTION_AMBIGUOUS');
+    return [...matches][0];
+  });
+  current();
+  option.click();
+  await waitForSoloPicker(() => {
+    current();
+    const selected = soloEditorApp(editor);
+    if (selected && selected.id !== app.id) throw new Error('SOLO_WAKE_APP_ID_MISMATCH');
+    return selected?.name === app.name;
+  });
+  // Append through the editor so ProseMirror serializes the native app node.
+  // Never insert a synthetic chip or replace the editor after selection.
+  if (!focusEditorAtEnd(editor) || !document.execCommand('insertText', false, text))
+    throw new Error('SOLO_WAKE_DRAFT_INSERT_FAILED');
+  const decoratedText = editorDraftText(editor);
+  const gate = () => {
+    current();
+    const clone = editor.cloneNode(true);
+    const selected = soloEditorApp(clone);
+    if (selected?.id !== app.id || selected.name !== app.name)
+      throw new Error('SOLO_WAKE_APP_ID_MISMATCH');
+    selected.chip.remove();
+    if (editorDraftText(clone) !== RelayCore.normalizeMessageText(text))
+      throw new Error('SOLO_WAKE_BODY_CHANGED');
+  };
+  gate();
+  return {decoratedText, gate};
+}
+
 async function sendPrompt(text, tracking = null, awaitReply = true) {
 
 
@@ -604,8 +771,12 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
 
   const beforeText = lastAssistantText();
 
-  setEditorText(editor, text);
-
+  let selectedAppDraft = null;
+  if (tracking?.soloApp) {
+    selectedAppDraft = await prepareSoloWakeDraft(editor, text, tracking);
+  } else {
+    setEditorText(editor, text);
+  }
 
   const isNewChatBootstrap = tracking?.bootstrapCreatedTab === true;
   const submitPolicy = tracking?.submitPolicy && typeof tracking.submitPolicy === 'object'
@@ -613,7 +784,8 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
   const submissionState = {activationAttempted: false, method: ''};
   try {
     await submitEditor(editor, {
-      expectedText: text,
+      expectedText: selectedAppDraft?.decoratedText ?? text,
+      verifyAtClick: selectedAppDraft?.gate,
       // On ChatGPT's blank route a synthetic Enter can become a URL query
       // instead of an actual user turn. New-chat bootstrap therefore accepts
       // only the verified send button; existing-conversation relay keeps its
@@ -722,9 +894,10 @@ async function executeSimpleRelayV0(message) {
   if (currentConversationKey() !== expectedConversationKey) {
     return { ok: false, submitted: false, effectState: 'NOT_APPLIED', error: 'SIMPLE_RELAY_CONVERSATION_MISMATCH' };
   }
+  const appWake = message.type === 'relay:soloAppWake';
   const prior = loadRelayExecution();
   if (prior?.relayId === relayId) {
-    if (prior.conversationKey !== expectedConversationKey
+    if (Boolean(prior.soloApp) !== appWake || prior.conversationKey !== expectedConversationKey
         || prior.submittedText !== RelayCore.normalizeMessageText(text)) {
       return { ok: false, submitted: false, effectState: 'NOT_APPLIED',
         error: 'SIMPLE_RELAY_OPERATION_ID_REUSE_MISMATCH' };
@@ -756,6 +929,11 @@ async function executeSimpleRelayV0(message) {
         sendButtonWaitMs,
       },
     };
+    if (appWake) {
+      if (!/^loop-send-[0-9a-f]{32}$/.test(relayId) || !message.soloWakeOrigin)
+        throw new Error('SOLO_WAKE_ORIGIN_INVALID');
+      record.soloApp = await verifiedSoloWakeApp(message.soloWakeOrigin, expectedConversationKey);
+    }
     const submission = await sendPrompt(text, record, false);
     if (currentConversationKey() !== expectedConversationKey) {
       return { ok: false, submitted: false, effectState: 'UNKNOWN', error: 'SIMPLE_RELAY_CONVERSATION_CHANGED_AFTER_SUBMIT' };
@@ -777,7 +955,7 @@ async function executeSimpleRelayV0(message) {
       'RELAY_COMPOSER_NOT_EMPTY', 'RELAY_SEND_BUTTON_NOT_READY',
       'RELAY_EDITOR_FOCUS_OR_CARET_INVALID', 'RELAY_EDITOR_WAKE_FAILED',
       'RELAY_EDITOR_TEXT_MISMATCH', 'RELAY_SEND_BUTTON_CHANGED',
-    ].includes(code) || code.startsWith('RELAY_SUBMIT_NOT_ACTIVATED:');
+    ].includes(code) || code.startsWith('RELAY_SUBMIT_NOT_ACTIVATED:') || code.startsWith('SOLO_WAKE_');
     return { ok: false, submitted: false,
       effectState: notApplied ? 'NOT_APPLIED' : 'UNKNOWN', error: code };
   }

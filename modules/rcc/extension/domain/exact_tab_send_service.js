@@ -99,7 +99,23 @@ async function recoverExactBlankTabSubmission(tabId, relayId, textSha256, deadli
   return null;
 }
 
+const activeSoloWakes = new Set();
+
 async function sendToExactExistingTab(message, requestId) {
+  if (message.command !== 'send-solo-app-wake') return dispatchExactExistingTab(message, requestId);
+  const id = exactTabSendOperationId(message.operationId || requestId);
+  if (activeSoloWakes.has(id)) {
+    return publicExactTabSendResult({operationId: id, state: 'UNKNOWN', error: 'SOLO_WAKE_OPERATION_ACTIVE'});
+  }
+  activeSoloWakes.add(id);
+  try {
+    return await dispatchExactExistingTab(message, requestId);
+  } finally {
+    activeSoloWakes.delete(id);
+  }
+}
+
+async function dispatchExactExistingTab(message, requestId) {
   await endpointSessionReady;
   const operationId = exactTabSendOperationId(message?.operationId || requestId);
   const instanceId = String(message?.instanceId || '').trim();
@@ -129,9 +145,18 @@ async function sendToExactExistingTab(message, requestId) {
     return publicExactTabSendResult({ operationId, instanceId, sessionId, tabId, windowId,
       conversationKey: liveKey, state: 'NOT_APPLIED', error: 'EXACT_TAB_IDENTITY_MISMATCH' });
   }
+  const appWake = message.command === 'send-solo-app-wake';
+  const origin = message.soloWakeOrigin;
+  if (appWake && (blank || !/^loop-send-[0-9a-f]{32}$/.test(operationId)
+      || typeof origin?.turnKey !== 'string' || !origin.turnKey || origin.turnKey.length > 160
+      || !/^[0-9a-f]{64}$/.test(origin.sha256 || ''))) {
+    return publicExactTabSendResult({operationId, instanceId, sessionId, tabId, windowId,
+      conversationKey: liveKey, state: 'NOT_APPLIED', error: 'SOLO_WAKE_ORIGIN_INVALID'});
+  }
   const textSha256 = await relaySha256(text);
   const fingerprint = await relaySha256(JSON.stringify([
     instanceId, sessionId, workId, tabId, liveKey, textSha256,
+    ...(appWake ? [origin.turnKey, origin.sha256] : []),
   ]));
   const receipts = await readExactTabSendReceipts();
   const existing = receipts[operationId];
@@ -154,8 +179,8 @@ async function sendToExactExistingTab(message, requestId) {
         type: 'relay:newChatExecute', relayId: operationId, text, textSha256,
       })
       : await browserGateway.sendWithReceiver(tabId, {
-        type: 'relay:simpleExecute', relayId: operationId,
-        conversationKey: liveKey, text,
+        type: appWake ? 'relay:soloAppWake' : 'relay:simpleExecute', relayId: operationId,
+        conversationKey: liveKey, text, ...(appWake && {soloWakeOrigin: origin}),
       });
   } catch (error) {
     dispatchError = String(error?.message || error || 'EXACT_TAB_TRANSPORT_UNKNOWN');

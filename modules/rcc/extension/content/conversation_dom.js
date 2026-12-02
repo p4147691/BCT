@@ -408,7 +408,7 @@ function turnIsGenerating(turn) {
 
 
 function submittedPromptMatchesTurn(record, turn) {
-  const rendered = turnUserText(turn);
+  const rendered = record?.soloApp ? soloWakeRenderedBody(turn, record.soloApp) : turnUserText(turn);
   const submitted = RelayCore.normalizeMessageText(record?.submittedText || '');
   if (!rendered || !submitted) return false;
   if (rendered === submitted) return true;
@@ -525,8 +525,9 @@ function exactSubmittedSourceForUnit(record, unit) {
   if (routed.turn !== unitTurn
       && !routed.turn.contains?.(unit)
       && !unitTurn.contains?.(routed.turn)) return null;
+  const plainRecord = record.soloApp ? {...record, soloApp: null} : null;
   const matches = getConversationTurns().filter((turn) =>
-    submittedPromptMatchesTurn(record, turn));
+    submittedPromptMatchesTurn(record, turn) || (plainRecord && submittedPromptMatchesTurn(plainRecord, turn)));
   if (matches.length !== 1 || matches[0] !== routed.turn) return null;
   return {
     submittedText: RelayCore.normalizeMessageText(record.submittedText),
@@ -987,6 +988,7 @@ function observeFirstSubmitEvent(event) {
   } else if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229
       || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
       || !event.target.closest('[contenteditable="true"],textarea')) return;
+  if (typeof resetPendingSoloApp === 'function') resetPendingSoloApp();
   if (firstSubmit) return forgetFirstSubmit('SECOND_SUBMIT');
   if (firstSubmitAttempted || location.pathname !== '/' || getMessageUnits('user').length || getAssistantNodes().length) return;
   const editors = [...document.querySelectorAll('[contenteditable="true"]')].filter(isUsableEditor);
@@ -996,6 +998,7 @@ function observeFirstSubmitEvent(event) {
   const form = editor.closest('form');
   if (nativeSubmit && nativeSubmit.form !== form) return;
   if (event.type === 'keydown' ? !editor.contains(event.target) : form && !form.contains(event.target)) return;
+  if (typeof rememberSoloComposerApp === 'function') rememberSoloComposerApp(editor);
   const clone = editor.cloneNode(true);
   const [chip, ...nested] = clone.querySelectorAll('[contenteditable="false"]');
   if (!chip || chip.textContent.trim() !== 'BCT Control') return;
@@ -1025,8 +1028,12 @@ function observeFirstSubmitEvent(event) {
 function installFirstSubmitObserver() {
   document.addEventListener('click', observeFirstSubmitEvent, true);
   document.addEventListener('keydown', observeFirstSubmitEvent, true);
-  window.addEventListener('pagehide', () => forgetFirstSubmit('PAGE_HIDDEN'));
+  window.addEventListener('pagehide', () => {
+    if (typeof resetPendingSoloApp === 'function') resetPendingSoloApp();
+    forgetFirstSubmit('PAGE_HIDDEN');
+  });
   window.navigation?.addEventListener('currententrychange', event => {
+    if (typeof observeSoloAppRoute === 'function') observeSoloAppRoute();
     if (location.pathname === '/' && event.from?.url && new URL(event.from.url).pathname !== '/') {
       forgetFirstSubmit('ROUTE_CHANGED');
       firstSubmitAttempted = false;

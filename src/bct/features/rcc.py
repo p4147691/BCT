@@ -556,6 +556,42 @@ class BrowserFeature:
         kwargs["command"] = _RCC_NATIVE_TO_WIRE_COMMAND.get(command, command)
         return self.client.request(**kwargs)
 
+    def _solo_wake_origin(self, operation_id, extra, text):
+        """Bind app selection to the reserved solo send and its original Watch."""
+        if not self.store or not re.fullmatch(r"loop-send-[0-9a-f]{32}", operation_id or ""):
+            return None
+        with self.store._readonly() as db:
+            row = db.execute("""SELECT n.conversation_key, run.work_id, o.assignment_epoch,
+                    w.context_json AS current_watch, first_watch.context_json AS first_watch
+                FROM loop_recipe_turns n
+                JOIN loop_recipe_solo solo ON solo.loop_id=n.loop_id
+                JOIN loop_recipe_objectives o ON o.loop_id=n.loop_id
+                JOIN loop_recipe_v2_runs run ON run.loop_id=n.loop_id
+                LEFT JOIN delayed_send_watches w ON w.task_id=n.watch_id AND w.generation=1
+                    AND w.source_send_receipt=n.watch_operation_id
+                LEFT JOIN loop_recipe_turns f ON f.loop_id=n.loop_id AND f.turn=1
+                    AND f.conversation_key=n.conversation_key
+                LEFT JOIN delayed_send_watches first_watch ON first_watch.task_id=f.watch_id
+                    AND first_watch.generation=1 AND first_watch.source_send_receipt=f.watch_operation_id
+                WHERE n.send_operation_id=? AND n.turn>1""", (operation_id,)).fetchone()
+        if not row:
+            return None
+        from bct.send_delayed_message import _rcc_submitted_text_sha256
+        first = json.loads(row["first_watch"] or "{}")
+        current = json.loads(row["current_watch"] or "{}")
+        if (row["work_id"] != extra["workId"] or row["conversation_key"] != extra["conversationKey"]
+                or first.get("source_proof_kind") != "RCC_PREARM_USER_TURN"
+                or current.get("source_send_operation_id") != operation_id
+                or current.get("source_send_sha256") != _rcc_submitted_text_sha256(text)
+                or any(c.get("work_id") != row["work_id"] or c.get("assignment_epoch") != row["assignment_epoch"]
+                       for c in (first, current))
+                or any(current.get("watched_" + field) != extra[key] for field, key in (
+                    ("tab_id", "tabId"), ("session_id", "sessionId"), ("window_id", "windowId")))
+                or not first.get("source_user_turn_key")
+                or not re.fullmatch(r"[0-9a-f]{64}", first.get("source_user_sha256", ""))):
+            raise ConfirmedFailure("LOOP_SOLO_WAKE_ORIGIN_UNVERIFIED", release_claims=True)
+        return {"turnKey": first["source_user_turn_key"], "sha256": first["source_user_sha256"]}
+
     def _self_attachment(
         self, *, work: Work, instance_id: str, orchestration_session_id: object,
         node_id: object,
@@ -2730,6 +2766,12 @@ class BrowserFeature:
                 (_RECONCILE_COMMANDS | {"result-of-create-and-send"})
                 else values["command"]
             )
+            if host_command == "send-to-tab":
+                origin = self._solo_wake_origin(request.operation_id, extra, values["text"])
+                if origin:
+                    # Older receivers must reject the operation before touching the editor.
+                    host_command = "rcc_send_solo_app_wake"
+                    extra["soloWakeOrigin"] = origin
             request_values = {
                 "instance_id": values["instance_id"], "request_id": request.operation_id,
                 "command": host_command, "to": values["to"], "text": values["text"],

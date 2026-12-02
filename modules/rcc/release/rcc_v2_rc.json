@@ -103,13 +103,13 @@
       },
       {
         "path": "content/content_router.js",
-        "size": 31748,
-        "sha256": "b3e40864f4b9b19f0d5333f4c8c79e7c7f6272a3cc07980f1d92f6611af9c76f"
+        "size": 31900,
+        "sha256": "bd63a66edbafda248b8e4ce90cab408a0025d8136f7b47341556ca9dc0ae9aba"
       },
       {
         "path": "content/conversation_dom.js",
-        "size": 45836,
-        "sha256": "548aff27a94a13bfa263469d844536090500e58d8ee90f7b477cf6a38f3ca55a"
+        "size": 46356,
+        "sha256": "c321c81a3745a03c629066fc6119b31d7cc3f8d938974ce0b758dcb14684fd3c"
       },
       {
         "path": "content/conversation_rename.js",
@@ -123,8 +123,8 @@
       },
       {
         "path": "content/simple_relay_executor.js",
-        "size": 43081,
-        "sha256": "75361a6953fe2f3dfb10214393d301fb8419ba6e07fc48313be39174d04ffc59"
+        "size": 50893,
+        "sha256": "bdd2632ab3301630b03b51b65a29c58fcb4e16f27e19772b7a37e53736e106a6"
       },
       {
         "path": "core/conversation.js",
@@ -178,8 +178,8 @@
       },
       {
         "path": "domain/exact_tab_send_service.js",
-        "size": 8192,
-        "sha256": "a0b242edb2b57da249597964b1a94bf91caedf9bdba9565506aa0a0567ddb323"
+        "size": 9404,
+        "sha256": "5f712e342f92edc3017ff74bbc6ab45f1fc0756d06b6e97e8a6b7f109fbe2119"
       },
       {
         "path": "domain/new_chat_service.js",
@@ -198,8 +198,8 @@
       },
       {
         "path": "domain/readonly_diagnostics.js",
-        "size": 36727,
-        "sha256": "8720aebf05b6ba74202335902bcef0477daf8da21858ff4432245308a771eb41"
+        "size": 36771,
+        "sha256": "cda8925b228b05d3e697817954fc63e562ef05515fa08eaadc9f19c88e08ff1e"
       },
       {
         "path": "domain/runtime_message_service.js",
@@ -228,8 +228,8 @@
       },
       {
         "path": "legacy/command_policy.js",
-        "size": 8706,
-        "sha256": "1e64df69b1a9a51d155f13e1628c3195b9f3f16e84c8e9ef89c471183a539a37"
+        "size": 8780,
+        "sha256": "c71e0053984c26e875c40624f5c887615b53acab3abb870fd7747aefa3b28619"
       },
       {
         "path": "manifest.json",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "be39177f9674a5e8bc61bed706b3d28238f62509633719a50d93fd7a5de4c2f3"
+    "aggregateSha256": "83e2b2e110b2e22650b864538cf0342d908b1434d0843ab0b837483e6a3c46a0"
   },
   "activeLoaderGraph": {
     "background": [
@@ -524,7 +524,8 @@
         "relay:retireExecution",
         "relay:simpleExecute",
         "relay:simpleReadReply",
-        "relay:nodeLabelNotify"
+        "relay:nodeLabelNotify",
+        "relay:soloAppWake"
       ],
       "popupAccepted": [
         "relay:getState"
@@ -557,7 +558,8 @@
       "pageSession": [
         "relayActiveExecutionV1",
         "relayDeferredQueueV1",
-        "dwActTelemetryV1"
+        "dwActTelemetryV1",
+        "rcc.soloAppBinding.v1"
       ]
     },
     "wire": {
@@ -590,7 +592,8 @@
         "relay:deliveryReadiness",
         "relay:retireComposerDraft",
         "relay:retireExecution",
-        "relay:nodeLabelNotify"
+        "relay:nodeLabelNotify",
+        "relay:soloAppWake"
       ],
       "runtime": [
         "relay:getPendingStatus",

@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "1f2964ada0dbbd57ad0dd7a47eb3567d1b6891f7b66cb59428aee3a5318310cb",
+  "source_fingerprint": "375ff48d4c18cff8d44eb076604dd92ce26b63260985897e42bb50fea3ff4c41",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "aaa45d79f39ed81df42536c92566e24ef17e62e5a1b57ca88eed684f3c8f5a4a",
+    "docs/component-library.v1.json": "1c6a622adc2e058ab2dac596fe9d41897c5ea4ae4a6d371afbd4c53ed8db092f",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -17,8 +17,9 @@
     "modules/monitor/extension/monitor-bct-thumbnail-projection.js": "844b22e3ce253938e8672d86979ff6d462bdbeb14e55f59452462373ffa4b03d",
     "modules/monitor/extension/monitor-node-token-visual-contract.js": "08e8b59f51a46c31d13784b56beefa8ae3365d076e665a016425b3306282e1bc",
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
-    "modules/rcc/extension/content/conversation_dom.js": "f8fdff9b7f8a7b0d71bc1935d91b3027aa0ee44b050dbba71e65f92b1f3c7068",
+    "modules/rcc/extension/content/conversation_dom.js": "006d9b030f64922fcb2717a8c605c14f417d76e9ea27523a6c7ee650bda7211e",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
+    "modules/rcc/extension/content/simple_relay_executor.js": "bdd2632ab3301630b03b51b65a29c58fcb4e16f27e19772b7a37e53736e106a6",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
     "src/bct/chain_direction.py": "7e67f9363912288da1dd0d2777a6a5193c708d9a7579fa6d8e1693bb018be68f",
@@ -43,7 +44,7 @@
     "src/bct/features/file_discovery.py": "2d42efd6c8e1f6e80902d2a7e28a1921b9bd01675f087616906975bbf1d2e1e8",
     "src/bct/features/files.py": "bf0b58e5e87e96526fa5877093ea0b54df80b3a42a3aab1032b8c4204442a41b",
     "src/bct/features/owned_extension_action.py": "6c164bfb0cacf132940f16c15dfc9f653937b48a91d5e3e3ba648ad07e4bfa15",
-    "src/bct/features/rcc.py": "d0378d5737c0d5c09776d4754809aedf793af0ddfebb340aec0bc7a25dc42ddc",
+    "src/bct/features/rcc.py": "827f31ae2974611d93eb8e828f59028b574d3487641108058850ce97b8801cac",
     "src/bct/features/snapshot.py": "a69bd0e41fa46a351573060898de1e97e3e7c8b2af121eb4a170814556a80346",
     "src/bct/features/tests.py": "83491b1dc7fc3549270bc1e08bcaa3c579233a10687357980bdc90b6e243c84e",
     "src/bct/loop_recipe_assembly.py": "dfac063ef8ad89770225e9d4e86f98743eef6cda05a6f63f81e3b32928b55078",
@@ -1473,6 +1474,14 @@
           {
             "path": "src/bct/loop_turns.py",
             "symbol": "LoopTurns / LoopTurnRunner"
+          },
+          {
+            "path": "src/bct/features/rcc.py",
+            "symbol": "BrowserFeature._solo_wake_origin (bind a reserved solo wake to the first Watch)"
+          },
+          {
+            "path": "modules/rcc/extension/content/simple_relay_executor.js",
+            "symbol": "verifiedSoloWakeApp / prepareSoloWakeDraft (verify the native app selected on the original submit and at the wake click)"
           },
           {
             "path": "src/bct/features/tests.py",

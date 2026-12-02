@@ -12,7 +12,7 @@
   ]);
   // A bounded operator action against one exact, already-open Chrome tab.
   // It neither creates, moves, closes, nor discovers a replacement tab.
-  const EXACT_TAB_COMMANDS = new Set(['send-to-tab']);
+  const EXACT_TAB_COMMANDS = new Set(['send-to-tab', 'send-solo-app-wake']);
   // Small, independently receipted browser actions.  They are deliberately
   // separate from orchestration: a caller can inspect the returned exact
   // tab/window identity before choosing a subsequent action.
@@ -80,6 +80,7 @@
     'send': 'rcc_send_message',
     'send-to-created-tab': 'rcc_send_message_to_created_tab',
     'send-to-tab': 'rcc_send_message_to_tab',
+    'send-solo-app-wake': 'rcc_send_solo_app_wake',
     'simple-relay-bind': 'rcc_bind_simple_relay',
     'simple-relay-return': 'rcc_return_simple_relay_response',
     'simple-relay-send': 'rcc_send_simple_relay_message',

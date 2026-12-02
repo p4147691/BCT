@@ -281,7 +281,7 @@ async function handleNativeCommand(message) {
           return;
         }
 
-    if (message.command === 'send-to-tab') {
+    if (message.command === 'send-to-tab' || message.command === 'send-solo-app-wake') {
 
           const result = await sendToExactExistingTab(message, requestId);
 

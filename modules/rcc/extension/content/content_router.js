@@ -372,6 +372,7 @@ if (message.type === 'relay:readLatestAssistant') {
     const sourceUserUnit = node ? userUnits.filter((unit) =>
       !!(unit.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
     ).at(-1) : null;
+    if (typeof bindSoloComposerApp === 'function') await bindSoloComposerApp(actualConversationKey, userUnits);
     const latestUserTurnKey = latestUserUnit ? messageUnitIdentity(latestUserUnit) : '';
     const responseSourceUserTurnKey = sourceUserUnit ? messageUnitIdentity(sourceUserUnit) : '';
     // The submitted relay text can contain Markdown syntax (for example
@@ -595,7 +596,7 @@ if (message.type === 'relay:probe') {
 
   }
 
-if (message.type === 'relay:simpleExecute') {
+if (message.type === 'relay:simpleExecute' || message.type === 'relay:soloAppWake') {
 
     executeSimpleRelayV0(message).then(sendResponse).catch((error) => sendResponse({
       ok: false, submitted: false, effectState: 'UNKNOWN', error: error.message
