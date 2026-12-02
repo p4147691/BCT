@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -76,6 +80,26 @@ class ModuleLayoutTests(unittest.TestCase):
         self.assertEqual({"bct_runtime_v1"}, set(profiles))
         self.assertEqual(r"D:\BCT\runtime", profiles["bct_runtime_v1"]["runtime_root"])
         self.assertNotIn("cutover_successor_profile", profiles["bct_runtime_v1"])
+
+    def test_core_entry_point_loads_from_packaged_files(self):
+        files = self.config["deployment"]["profiles"]["bct_runtime_v1"]["files"]
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory)
+            for relative in files:
+                destination = release / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.root / relative, destination)
+
+            # Import from the staged package without inheriting the checkout's PYTHONPATH.
+            result = subprocess.run(
+                [sys.executable, "-E", "-s", "-B", "-X", "utf8", "-m", "bct.runtime_server", "--help"],
+                cwd=release / "src",
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("--runtime-root", result.stdout)
 
     def test_tunnel_profile_uses_file_referenced_header_map(self):
         profile = (self.root / "modules" / "mcp" / "bct-control.profile.example.yaml").read_text(
