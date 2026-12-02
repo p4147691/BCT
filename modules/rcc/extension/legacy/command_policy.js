@@ -114,7 +114,7 @@
     'relay:getPendingStatus', 'relay:getState', 'relay:activity',
   ]);
   const ORCHESTRATION_MESSAGES = new Set([
-    'relay:orchestrationAuthorize', 'relay:orchestrationResult',
+    'relay:orchestrationAuthorize', 'relay:orchestrationResult', 'relay:soloSubmission',
   ]);
 
   function toNativeCommand(command) {

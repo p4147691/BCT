@@ -1058,7 +1058,6 @@ function observeFirstSubmitEvent(event) {
   const form = editor.closest('form');
   if (nativeSubmit && nativeSubmit.form !== form) return;
   if (event.type === 'keydown' ? !editor.contains(event.target) : form && !form.contains(event.target)) return;
-  if (typeof rememberSoloComposerApp === 'function') rememberSoloComposerApp(editor);
   const clone = editor.cloneNode(true);
   const [chip, ...nested] = clone.querySelectorAll('[contenteditable="false"]');
   if (!chip || chip.textContent.trim() !== 'BCT Control') return;

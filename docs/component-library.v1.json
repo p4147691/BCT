@@ -1238,7 +1238,7 @@
           "symbol": "build_private_app"
         }
       ],
-      "contract": "Reserve one recovery notification for a private solo conversation after two fresh RCC reads link its ended reply to the unique original. The assistant can prepare its original objective on the independently observed notification turn.",
+      "contract": "Reserve one recovery notification after two fresh RCC reads link the ended reply to its unique original. A private intake pairs the trusted composer app and instruction digest in Chrome tab-scoped storage and compares both to the first canonical turn on each wake.",
       "effects": [
         "durable-operation-reservation",
         "same-conversation-app-wake"

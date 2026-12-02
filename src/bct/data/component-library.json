@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "b5d2e79372b54726a9acfd38a75946b4fc60651880fbd4a9beab0b0b0efc2808",
+  "source_fingerprint": "1980c9a12984832d4c4f49c098d861e6137dd4c9c417d3ade62b031dfa3e3cc0",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "031ab9798d7f837e893a24a8281b66e6ec4d584c7de7cd87a8370ba34d9fc07d",
+    "docs/component-library.v1.json": "1089f1169e1e1fc685c6ab02c14114f1b811b97dfa8b259c742b63ecd56ecae1",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -17,12 +17,12 @@
     "modules/monitor/extension/monitor-bct-thumbnail-projection.js": "844b22e3ce253938e8672d86979ff6d462bdbeb14e55f59452462373ffa4b03d",
     "modules/monitor/extension/monitor-node-token-visual-contract.js": "08e8b59f51a46c31d13784b56beefa8ae3365d076e665a016425b3306282e1bc",
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
-    "modules/rcc/extension/content/conversation_dom.js": "c1950852a81303952915f1f7d791ab2a3137bfb78d09a91e407eadefa971dc1e",
+    "modules/rcc/extension/content/conversation_dom.js": "0df615377423f5278f3e11017bba5c64c88e762cc774cd14845fe1a5e8a1da5e",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
-    "modules/rcc/extension/content/simple_relay_executor.js": "fe14efa397a22b4173e57e7a015970f89fa5ddab9aea4c5c1d68597f812577db",
+    "modules/rcc/extension/content/simple_relay_executor.js": "48900773a53f80c3684ca4c57ac64d80e84dff2f44edb0c331f42fc19f3df738",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
-    "scripts/solo_private/isolated_app.py": "f64528616e949f755e1ac0c9cba9169cf50d96f1e6a09389117bf047227a0ca2",
+    "scripts/solo_private/isolated_app.py": "1c7fd7414eb703329c96e4360350a1e014452717b4ce76e33226db3e3736d9f0",
     "src/bct/chain_direction.py": "7e67f9363912288da1dd0d2777a6a5193c708d9a7579fa6d8e1693bb018be68f",
     "src/bct/chain_entry_policy.py": "2f8b585702ed615deb83598fbb5755cb62315ad9e9454fe2caa2c8fdd28d7ecf",
     "src/bct/chain_execution_plan.py": "da98ae2aa5efa9593b9a748856e33fe9140d92c5bc45671105b402517988c61f",
@@ -82,7 +82,7 @@
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
     "src/bct/runtime_server.py": "227b8d0a7576dc01443fbefd45b3c7d32c1d1af9598f5c3bc934a229f1dbc32a",
     "src/bct/send_delayed_message.py": "1dd0d8552bab2b08913ce57484be1380a9cade9d806e1efac4a557fab798e4f6",
-    "src/bct/solo_start_recovery.py": "35b408b3ac35f1a01bd212017a7076467e96bc83ea0b3d7e470cd8c08d03189f",
+    "src/bct/solo_start_recovery.py": "712d7a5889d569f0174e7b9c63186a8a81b7c16f85518390ebf5ca68d8d6c14e",
     "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",
     "src/bct_maintenance/admission.py": "39c38ac39849e2ab832e716414fb4cf8d3ddb2ef19d0b176bb0c71c8fee72897",
@@ -1769,7 +1769,7 @@
             "symbol": "build_private_app"
           }
         ],
-        "contract": "Reserve one recovery notification for a private solo conversation after two fresh RCC reads link its ended reply to the unique original. The assistant can prepare its original objective on the independently observed notification turn.",
+        "contract": "Reserve one recovery notification after two fresh RCC reads link the ended reply to its unique original. A private intake pairs the trusted composer app and instruction digest in Chrome tab-scoped storage and compares both to the first canonical turn on each wake.",
         "effects": [
           "durable-operation-reservation",
           "same-conversation-app-wake"

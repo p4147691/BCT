@@ -28,8 +28,9 @@ def recovery_message(ticket):
 class SoloStartRecovery:
     """Has no public tool. Only a trusted intake/observer can reserve a delivery."""
 
-    def __init__(self, store):
+    def __init__(self, store, *, expected_app_id=None):
         self.store = store
+        self.expected_app_id = expected_app_id
         with store.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS solo_start_wakes (
                 work_id TEXT NOT NULL, owner TEXT NOT NULL, epoch INTEGER NOT NULL,
@@ -39,6 +40,8 @@ class SoloStartRecovery:
                 operation_id TEXT NOT NULL UNIQUE, ticket TEXT NOT NULL, wake_sha TEXT NOT NULL,
                 trigger_key TEXT, expires INTEGER NOT NULL,
                 PRIMARY KEY (work_id, epoch))""")
+            if "app_intake" not in {r[1] for r in db.execute("PRAGMA table_info(solo_start_wakes)")}:
+                db.execute("ALTER TABLE solo_start_wakes ADD COLUMN app_intake TEXT")
 
     def record(self, work):
         with self.store._readonly() as db:
@@ -52,7 +55,34 @@ class SoloStartRecovery:
 
     @staticmethod
     def origin(row):
-        return {"turnKey": row["original_key"], "sha256": row["original_sha"]}
+        origin = {"turnKey": row["original_key"], "sha256": row["original_sha"]}
+        if row.get("app_intake"):
+            intake = json.loads(row["app_intake"])
+            origin.update(captureId=intake["captureId"], appId=intake["appId"])
+        return origin
+
+    def verified_intake(self, reply, target, sha, submitted):
+        if self.expected_app_id is None:
+            return None
+        record = reply.get("soloSubmission") or {}
+        status = record.get("status", "PROJECTION_MISSING")
+        if status != "BOUND":
+            code = status if isinstance(status,str) and re.fullmatch(r"[A-Z0-9_]{1,64}",status) else "INVALID_STATUS"
+            raise LoopContractError("SOLO_WAKE_INTAKE_" + code)
+        if not re.fullmatch(r"[a-f0-9]{32}", str(record.get("captureId"))) or record.get("schema") != 1:
+            raise LoopContractError("SOLO_WAKE_INTAKE_RECEIPT_INVALID")
+        for field, expected, code in (
+            ("appId", self.expected_app_id, "APP_CHANGED"), ("sha256", sha, "ORIGINAL_HASH_MISMATCH"),
+            ("turnKey", reply.get("latestUserTurnKey"), "ORIGINAL_KEY_CHANGED"),
+            ("conversationKey", target["conversation_key"], "CONVERSATION_CHANGED"),
+            ("tabId",target["tab_id"],"TAB_CHANGED"), ("windowId",target["window_id"],"WINDOW_CHANGED"),
+        ):
+            if record.get(field) != expected:
+                raise LoopContractError("SOLO_WAKE_INTAKE_" + code)
+        at = record.get("submittedAt")
+        if type(at) is not int or not submitted <= at <= reply["observedAt"]:
+            raise LoopContractError("SOLO_WAKE_INTAKE_SUBMIT_TIME_INVALID")
+        return {k:record[k] for k in ("captureId","appId","sha256","turnKey","submittedAt","conversationKey","tabId","windowId")}
 
     @staticmethod
     def _terminal(reply, target, sha, submitted, now):
@@ -115,6 +145,9 @@ class SoloStartRecovery:
         if (self._terminal(confirm, target, original_sha, submitted, now) != (key,response_sha)
                 or first["requestId"] == confirm["requestId"] or first["observedAt"] > confirm["observedAt"]):
             raise LoopContractError("SOLO_START_TERMINAL_CHANGED")
+        intake = self.verified_intake(first, target, original_sha, submitted)
+        if self.verified_intake(confirm, target, original_sha, submitted) != intake:
+            raise LoopContractError("SOLO_WAKE_INTAKE_RECEIPT_CHANGED")
         NodeRecoveryLedger(self.store).assert_send_allowed(work_id=work.work_id, conversation_key=target["conversation_key"])
         op = "loop-send-" + secrets.token_hex(16)
         ticket = secrets.token_hex(16)
@@ -133,10 +166,13 @@ class SoloStartRecovery:
                                   (work.work_id,target["conversation_key"])).fetchone()
                     or self.store.has_unresolved_unknown_claim(db,work.work_id,work.assignment_epoch)):
                 raise LoopContractError("SOLO_START_ALREADY_OWNED_OR_UNRESOLVED")
-            db.execute("""INSERT INTO solo_start_wakes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)""",
+            db.execute("""INSERT INTO solo_start_wakes
+                       (work_id,owner,epoch,target,original_key,original_sha,terminal_read,confirmed_read,
+                        terminal_at,response_sha,operation_id,ticket,wake_sha,expires,app_intake)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (work.work_id,work.owner_principal_id,work.assignment_epoch,json.dumps(target,sort_keys=True),
                         key,original_sha,first["requestId"],confirm["requestId"],confirm["observedAt"],response_sha,
-                        op,ticket,digest(text),submitted+600_000))
+                        op,ticket,digest(text),submitted+600_000,json.dumps(intake) if intake else None))
         # The reservation survives a crash before or after dispatch. A second
         # observer only reconciles the exact Operation and never clicks again.
         receipt = operations.run(principal=Principal(work.owner_principal_id,"solo-start-recovery",frozenset({"browser"})),

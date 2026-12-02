@@ -157,6 +157,7 @@ async function dispatchExactExistingTab(message, requestId) {
   const fingerprint = await relaySha256(JSON.stringify([
     instanceId, sessionId, workId, tabId, liveKey, textSha256,
     ...(appWake ? [origin.turnKey, origin.sha256] : []),
+    ...(appWake && (origin.captureId || origin.appId) ? [origin.captureId, origin.appId] : []),
   ]));
   const receipts = await readExactTabSendReceipts();
   const existing = receipts[operationId];

@@ -18,8 +18,8 @@
       },
       {
         "path": "boot/background_app.js",
-        "size": 1549,
-        "sha256": "f617a6eb8b5a48989d019b275aa2139b10f05a681a3da62c846627c72de8e88e"
+        "size": 1750,
+        "sha256": "73e15f16a2b1c79f2c0dac094005ba9d8527098554485646df70d3f7a85cea61"
       },
       {
         "path": "boot/platform_context.js",
@@ -103,13 +103,13 @@
       },
       {
         "path": "content/content_router.js",
-        "size": 32627,
-        "sha256": "3b1652e40621458c88609933d770b652c6bafea04b05cfaef9cc4e4d9159aca9"
+        "size": 33343,
+        "sha256": "10039e7bb0681c26567c33db52026741e0c16a23a4d2010379fb6d09b872277f"
       },
       {
         "path": "content/conversation_dom.js",
-        "size": 49331,
-        "sha256": "a49ec86465e2d35bf690873ff66e08a61fbb61de9f673f75253e3357c1025054"
+        "size": 49245,
+        "sha256": "1cc1b9090c24539bfdd4ef746415ba6c5b5efa14e378b472d0ce0962daef51c2"
       },
       {
         "path": "content/conversation_rename.js",
@@ -123,8 +123,8 @@
       },
       {
         "path": "content/simple_relay_executor.js",
-        "size": 55136,
-        "sha256": "fe14efa397a22b4173e57e7a015970f89fa5ddab9aea4c5c1d68597f812577db"
+        "size": 61232,
+        "sha256": "48900773a53f80c3684ca4c57ac64d80e84dff2f44edb0c331f42fc19f3df738"
       },
       {
         "path": "core/conversation.js",
@@ -178,8 +178,8 @@
       },
       {
         "path": "domain/exact_tab_send_service.js",
-        "size": 9404,
-        "sha256": "5f712e342f92edc3017ff74bbc6ab45f1fc0756d06b6e97e8a6b7f109fbe2119"
+        "size": 9500,
+        "sha256": "8f52a552ce1aa0760fa4e3e4855ebe99decb98bfb0bb3b24935c8ad6b3fb46ae"
       },
       {
         "path": "domain/new_chat_service.js",
@@ -198,13 +198,13 @@
       },
       {
         "path": "domain/readonly_diagnostics.js",
-        "size": 36771,
-        "sha256": "cda8925b228b05d3e697817954fc63e562ef05515fa08eaadc9f19c88e08ff1e"
+        "size": 36796,
+        "sha256": "fa419357f696f1feff65ea5d1fe39b3bc75b6fda48bb6864115fcc150522a774"
       },
       {
         "path": "domain/runtime_message_service.js",
-        "size": 5483,
-        "sha256": "d9426dc1b6d4eb66d5ee6de5064a8515e9c9fb652938de884ecad4182033660b"
+        "size": 9389,
+        "sha256": "73ee2610da4d47220e6b3a5afe2b888666ab2e9d3e44720c1f61131251d2e317"
       },
       {
         "path": "domain/simple_relay_receipts.js",
@@ -223,13 +223,13 @@
       },
       {
         "path": "domain/tab_group_service.js",
-        "size": 5215,
-        "sha256": "20e28afec34d29b4e103b28637c9ab83cd765984c4f11e5d0198520ef73c2559"
+        "size": 5778,
+        "sha256": "9cbdb9abd70dcb6d0ad2fd772b45508a48c13314d26866bd918614f5bf13eeb0"
       },
       {
         "path": "legacy/command_policy.js",
-        "size": 8780,
-        "sha256": "c71e0053984c26e875c40624f5c887615b53acab3abb870fd7747aefa3b28619"
+        "size": 8804,
+        "sha256": "6eb0c19e7bec075cd22ec0d63b3f5698d59f28e506cdbb14d1f52248beedf81e"
       },
       {
         "path": "manifest.json",
@@ -248,8 +248,8 @@
       },
       {
         "path": "platform/chrome_state_repository.js",
-        "size": 1248,
-        "sha256": "b5adbc7ad4b01be74c26f4504ce33434866f5473384dda16ff6b77bb831f4c90"
+        "size": 1447,
+        "sha256": "9e428a2b1de4b7c297fbafdcc85eabcacd5b48d982356b001ab399b33911f94b"
       },
       {
         "path": "platform/lifecycle.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "b94079a717a662194e13ffeee3b48b8df37bbd9e71f1d7b805d5fb9068b990bf"
+    "aggregateSha256": "75dbabd2ab76a17c3783913d589ceb97e9671f5fe76f79aadb84e7570903f32b"
   },
   "activeLoaderGraph": {
     "background": [

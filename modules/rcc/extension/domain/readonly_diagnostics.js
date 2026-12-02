@@ -93,7 +93,7 @@ async function handleNativeCommand(message) {
             coreShadow,
 
 
-            backgroundBuildId: RCC_BACKGROUND_BUILD_ID
+            soloSubmissionSchema: 1, backgroundBuildId: RCC_BACKGROUND_BUILD_ID
 
 
           } });

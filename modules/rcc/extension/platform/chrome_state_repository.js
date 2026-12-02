@@ -30,6 +30,9 @@
     return Object.freeze({
       getLocal: (keys) => chromeApi.storage.local.get(keys),
       setLocal: (patch) => chromeApi.storage.local.set(patch),
+      getSession: (key) => chromeApi.storage.session.get(key),
+      setSession: (value) => chromeApi.storage.session.set(value),
+      removeSession: (key) => chromeApi.storage.session.remove(key),
       getOrCreateSessionId,
     });
   }

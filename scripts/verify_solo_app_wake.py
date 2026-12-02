@@ -81,6 +81,25 @@ SETUP = """
 """
 
 
+# Use the candidate background handler with a tab-scoped storage fake. Only
+# browser identity and storage are supplied by the fixture. The trusted input,
+# extraction, hashes, route binding and wake are produced by the RCC itself.
+INTAKE_CASES = ("nested-intake", "copied-intake", "changed-intake", "duplicate-intake", "reloaded-intake")
+INTAKE_SETUP = """
+() => {
+  const kv = new Map();
+  window.stateRepository = {
+    getSession: async key => ({[key]: kv.get(key)}),
+    setSession: async patch => Object.entries(patch).forEach(([key,v])=>kv.set(key,v)),
+    removeSession: async key => kv.delete(key)
+  };
+  window.tabIdentity = 31;
+  chrome.runtime = {sendMessage: (msg) =>
+    soloSubmissionMessage(msg, {url:location.href,tab:{id:window.tabIdentity,windowId:7,url:location.href}})};
+}
+"""
+
+
 def run(browser, case):
     context = browser.new_context()
     try:
@@ -94,9 +113,26 @@ def run(browser, case):
         key = str(uuid.uuid4())
         origin = str(uuid.uuid4()) + ":0:user"
         operation = "loop-send-" + uuid.uuid4().hex
+        if case in INTAKE_CASES:
+            page.add_script_tag(path=ROOT / "domain/runtime_message_service.js")
+            page.evaluate(INTAKE_SETUP)
         page.evaluate(SETUP, dict(key=key, origin=origin, operation=operation, original=ORIGINAL,
                                   app=APP, id=APP_ID, kind=case))
-        page.locator("[data-testid=send-button]").click()
+        if case in INTAKE_CASES:
+            page.evaluate("""() => {
+              const m=document.querySelector('main'), inner=document.createElement('main');
+              m.append(inner); const form=document.querySelector('form'); inner.append(form);
+              const b=form.querySelector('button');
+              b.removeAttribute('data-testid'); b.type='submit'; b.setAttribute('aria-label','보내기');
+              form.onsubmit=e=>e.preventDefault();
+              b.addEventListener('click',()=>{m.after(form);inner.remove()},{once:true});
+            }""")
+            assert page.evaluate("conversationMessageRoot() === null && soloBlankEditor() === getEditor()")
+            page.get_by_role("button", name="보내기").click()
+            # Restore the post-navigation send affordance in the fixture.
+            page.evaluate("document.querySelector('form button').dataset.testid='send-button'")
+        else:
+            page.locator("[data-testid=send-button]").click()
         binding = "() => sessionStorage.getItem('rcc.soloAppBinding.v1') !== null"
         if case == "key-before-route":
             assert not page.evaluate(binding)
@@ -121,7 +157,7 @@ def run(browser, case):
                 page.evaluate("p=>history.pushState({},'',p)", "/c/" + str(uuid.uuid4()))
                 page.evaluate("p=>history.pushState({},'',p)", "/c/" + key)
             page.evaluate("publishFirstTurnKey()")
-        if case not in {"plain", "wrong-room-poll", "expired-source-poll", "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text"}:
+        if case not in INTAKE_CASES and case not in {"plain", "wrong-room-poll", "expired-source-poll", "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text"}:
             page.wait_for_function(binding, timeout=3000)
         if case == "approval-wait":
             # No command or test helper binds the app during the consent wait.
@@ -134,6 +170,20 @@ def run(browser, case):
         args = dict(type="relay:soloAppWake", text=WAKE, conversationKey=key,
                     relayId=operation, sendButtonWaitMs=300,
                     soloWakeOrigin=dict(turnKey=origin, sha256=digest))
+        if case in INTAKE_CASES:
+            first = page.evaluate("k=>soloOriginalIntake(k)", key)
+            assert first["status"] == "BOUND" and first["sha256"] == digest, (case, first)
+            args["soloWakeOrigin"].update(appId=first["appId"], captureId=first["captureId"])
+            if case == "reloaded-intake":
+                page.evaluate("resetPendingSoloApp(); sessionStorage.clear()")
+            if case == "copied-intake":
+                page.evaluate("window.tabIdentity=32")
+            if case == "changed-intake":
+                page.evaluate("p=>history.replaceState({},'',p)", "/c/" + str(uuid.uuid4()))
+                page.evaluate("k=>soloOriginalIntake(k)", str(uuid.uuid4()))
+                page.evaluate("p=>history.replaceState({},'',p)", "/c/" + key)
+            if case == "duplicate-intake":
+                page.evaluate("duplicateOriginal()")
         if case == "other-room":
             args["conversationKey"] = str(uuid.uuid4())
         if case == "other-turn":
@@ -141,7 +191,7 @@ def run(browser, case):
         if case == "wrong-hash":
             args["soloWakeOrigin"]["sha256"] = "f" * 64
         reply = page.evaluate("a=>executeSimpleRelayV0(a)", args)
-        should_send = case in {"ok", "late-source-poll", "approval-wait", "late-key", "key-before-route"}
+        should_send = case in {"ok", "late-source-poll", "approval-wait", "late-key", "key-before-route", "nested-intake", "reloaded-intake"}
         if should_send:
             again = page.evaluate("a=>executeSimpleRelayV0(a)", args)
             assert again.get("replayed") and again.get("submitted"), again
@@ -169,7 +219,7 @@ if __name__ == "__main__":
                     "late-source-poll", "wrong-room-poll", "expired-source-poll",
                     "expired-before-key", "left-before-key", "wrong-source-app", "wrong-source-text", "plain",
                     "wrong-option", "ambiguous", "duplicate", "other-room", "other-turn",
-                    "wrong-hash", "changed-draft", "removed-at-click")]
+                    "wrong-hash", "changed-draft", "removed-at-click", *INTAKE_CASES)]
         finally:
             browser.close()
     with opts.receipts.open("x", encoding="utf-8") as stream:

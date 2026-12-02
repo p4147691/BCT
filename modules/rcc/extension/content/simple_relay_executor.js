@@ -601,7 +601,57 @@ function resetPendingSoloApp() {
   pendingSoloComposerApp = null;
 }
 
+function soloSubmissionChannel() {
+  return typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function';
+}
+
+function soloSubmissionRequest(action, fields = {}) {
+  return chrome.runtime.sendMessage({type: 'relay:soloSubmission', action, ...fields}).then(reply => {
+    if (!reply?.ok) throw new Error('SOLO_WAKE_INTAKE_STORAGE_UNAVAILABLE');
+    return reply.record;
+  });
+}
+
+function soloBlankEditor() {
+  if (location.pathname !== '/') return null;
+  const editors = [...document.querySelectorAll('[contenteditable="true"]')].filter(isUsableEditor);
+  if (editors.length !== 1 || editors[0] !== getEditor()) return null;
+  const editor = editors[0];
+  let root = conversationMessageRoot();
+  if (!root) {
+    // Chat/Work can nest two visible main landmarks around the same blank
+    // form. Only a single chain containing the composer qualifies.
+    const shown = [...document.querySelectorAll('main,[role="main"]')].filter(isVisible);
+    if (!shown.length || shown.some(p => !p.contains(editor))) return null;
+    root = shown.find(p => shown.every(other => p.contains(other)));
+  }
+  if (!root || getMessageUnits('user', root).length || getMessageUnits('assistant', root).length) return null;
+  return editor;
+}
+
+function soloDraftIdentity(editor) {
+  const clone = editor.cloneNode(true);
+  const app = soloEditorApp(clone);
+  if (!app) return null;
+  const surface = observeConversationSurface();
+  if (surface.kind !== 'CHAT') return null;
+  app.chip.remove();
+  const body = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
+  return body && body.length <= 12000 ? {id:app.id, name:app.name, digest:newChatTextSha256(body)} : null;
+}
+
 function onTrustedSoloComposerSubmit(event) {
+  const editor = getEditor();
+  const form = editor?.closest('form');
+  const fromComposer = editor && (event.type === 'keydown' ? editor.contains(event.target)
+    : form && event.target.closest('button')?.form === form);
+  if (!fromComposer) return;
+  if (location.pathname === '/' && editor === soloBlankEditor()) {
+    rememberSoloComposerApp(editor);
+    return;
+  }
+  if (currentConversationKey() && editor.textContent.trim() && soloSubmissionChannel())
+    soloSubmissionRequest('invalidate').catch(() => {});
   resetPendingSoloApp();
   const key = currentConversationKey();
   if (!key) return;
@@ -686,12 +736,14 @@ function soloEditorApp(editor) {
 
 function rememberSoloComposerApp(editor) {
   resetPendingSoloApp();
-  const clone = editor.cloneNode(true);
-  const app = soloEditorApp(clone);
-  if (!app || classifyNewChatSurface().kind !== 'GENERAL_CHAT') return;
-  app.chip.remove();
-  const body = RelayCore.normalizeMessageText(logicalUserCloneText(clone));
-  if (!body || body.length > 12000) return;
+  const app = soloDraftIdentity(editor);
+  if (!app) return;
+  if (soloSubmissionChannel()) {
+    const captureId = crypto.randomUUID().replaceAll('-', '');
+    const begun = soloSubmissionRequest('begin', {captureId, appId:app.id, name:app.name});
+    Promise.all([begun, app.digest]).then(([,sha256]) =>
+      soloSubmissionRequest('hash', {captureId, sha256})).catch(() => {});
+  }
   const observer = new MutationObserver(changes => {
     if (!pendingSoloComposerApp?.key) return;
     const affectsUser = changes.some(change => {
@@ -704,7 +756,7 @@ function rememberSoloComposerApp(editor) {
     if (affectsUser) void samplePendingSoloApp();
   });
   const lifetime = 120000;
-  const pending = {id: app.id, name: app.name, digest: newChatTextSha256(body),
+  const pending = {id: app.id, name: app.name, digest: app.digest,
     expires: Date.now() + lifetime, sourceDeadline: Date.now() + 600000, observer};
   pendingSoloComposerApp = pending;
   pending.timer = setTimeout(() => {
@@ -755,7 +807,63 @@ async function bindSoloComposerApp(key, users) {
   } catch (_) {}
 }
 
+// This witness comes from Chrome's actual sender tab. Re-evaluate the
+// original rendered chip and body on every read, including the second wake.
+async function soloOriginalIntake(key) {
+  const fail = reason => ({schema:1, status:reason});
+  if (!soloSubmissionChannel()) return fail('STORAGE_UNAVAILABLE');
+  let row;
+  try { row = await soloSubmissionRequest('read'); } catch (_) { return fail('STORAGE_UNAVAILABLE'); }
+  if (!row) return fail('RECEIPT_MISSING');
+  const evidence = {schema:1, captureId:row.captureId, appId:row.appId, sha256:row.sha256,
+    submittedAt:row.at, tabId:row.tabId, windowId:row.windowId, conversationKey:row.key};
+  const status = value => ({...evidence, status:value});
+  if (row.error) return status(row.error);
+  if (!row.sha256) return status('DRAFT_HASH_PENDING');
+  if (!row.boundTurn && Date.now() - row.at >= 600000) return status('EXPIRED');
+  if (row.key !== key || currentConversationKey() !== key) return status('CONVERSATION_CHANGED');
+  const root = conversationMessageRoot();
+  if (!root) return status('PANE_UNVERIFIED');
+  const users = getMessageUnits('user',root);
+  if (!users.length) return status('ORIGINAL_NOT_VISIBLE');
+  const unit = users[0];
+  if (conflictingPaneSource(root,unit)) return status('PANE_CONFLICT');
+  const turnKey = messageUnitIdentity(unit);
+  if (!firstSubmitKey.test(turnKey)) return status('ORIGINAL_KEY_PENDING');
+  if (row.boundTurn && row.boundTurn !== turnKey) return status('ORIGINAL_KEY_CHANGED');
+  const app = {id:row.appId,name:row.name};
+  const bubble = unit.matches('[data-user-message-bubble="true"]') ? unit : unit.querySelector('[data-user-message-bubble="true"]');
+  const refs = bubble?.querySelectorAll('[data-prompt-link-href]');
+  if (refs?.length !== 1) return status('RENDERED_APP_LINK_COUNT');
+  if (refs[0].getAttribute('data-prompt-link-href') !== 'app://'+app.id) return status('RENDERED_APP_ID_MISMATCH');
+  if (refs[0].textContent.trim() !== app.name) return status('RENDERED_APP_NAME_MISMATCH');
+  if (refs[0].closest('a')?.getAttribute('href') !== '/plugins/plugin_'+app.id) return status('RENDERED_APP_HREF_MISMATCH');
+  const body = soloWakeRenderedBody(unit, app);
+  if (!body || await newChatTextSha256(body) !== row.sha256) return status('ORIGINAL_HASH_MISMATCH');
+  const matches = users.filter(u => soloWakeRenderedBody(u,app) === body || messageUnitText(u,'user') === body);
+  if (matches.length !== 1 || (!row.boundTurn && users.length !== 1)) return status('MULTIPLE_ORIGINALS');
+  if (currentConversationKey() !== key || conversationMessageRoot() !== root
+      || getMessageUnits('user',root)[0] !== unit || messageUnitIdentity(unit) !== turnKey
+      || soloWakeRenderedBody(unit, app) !== body) return status('ORIGINAL_CHANGED_DURING_READ');
+  if (!row.boundTurn) {
+    let bound;
+    try { bound = await soloSubmissionRequest('bind', {captureId:row.captureId, key, turnKey}); }
+    catch (_) { return status('BIND_FAILED'); }
+    if (!bound || bound.error || bound.boundTurn !== turnKey) return status(bound?.error || 'BIND_FAILED');
+  }
+  return {...evidence, status:'BOUND', turnKey, name:app.name};
+}
+
 async function verifiedSoloWakeApp(origin, key) {
+  if (origin?.captureId || origin?.appId) {
+    const proof = await soloOriginalIntake(key);
+    if (proof.status !== 'BOUND') throw new Error('SOLO_WAKE_INTAKE_'+proof.status);
+    if (proof.captureId !== origin.captureId) throw new Error('SOLO_WAKE_INTAKE_RECEIPT_CHANGED');
+    if (proof.appId !== origin.appId) throw new Error('SOLO_WAKE_INTAKE_APP_CHANGED');
+    if (proof.turnKey !== origin.turnKey) throw new Error('SOLO_WAKE_INTAKE_ORIGINAL_KEY_CHANGED');
+    if (proof.sha256 !== origin.sha256) throw new Error('SOLO_WAKE_INTAKE_ORIGINAL_HASH_MISMATCH');
+    return {id:proof.appId, name:proof.name};
+  }
   if (currentConversationKey() !== key) throw new Error('SOLO_WAKE_CONVERSATION_CHANGED');
   const root = conversationMessageRoot();
   if (!root) throw new Error('SOLO_WAKE_PANE_UNVERIFIED');
@@ -775,7 +883,7 @@ async function verifiedSoloWakeApp(origin, key) {
   return {id: app.id, name: app.name};
 }
 
-function waitForSoloPicker(read, timeoutMs = 3000) {
+function waitForSoloPicker(read, timeoutCode, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     let timer;
     const observer = new MutationObserver(check);
@@ -792,7 +900,7 @@ function waitForSoloPicker(read, timeoutMs = 3000) {
     }
     observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true,
       attributes: true, attributeFilter: ['app-mention-path', 'aria-hidden', 'hidden']});
-    timer = setTimeout(() => finish(null, new Error('SOLO_WAKE_APP_PICKER_TIMEOUT')), timeoutMs);
+    timer = setTimeout(() => finish(null, new Error(timeoutCode)), timeoutMs);
     check();
   });
 }
@@ -817,7 +925,7 @@ async function prepareSoloWakeDraft(editor, text, record) {
         && [...item.querySelectorAll('span')].some(label => label.textContent.trim() === app.name))));
     if (matches.size > 1) throw new Error('SOLO_WAKE_APP_OPTION_AMBIGUOUS');
     return [...matches][0];
-  });
+  }, 'SOLO_WAKE_APP_OPTION_NOT_VISIBLE');
   current();
   option.click();
   await waitForSoloPicker(() => {
@@ -825,7 +933,7 @@ async function prepareSoloWakeDraft(editor, text, record) {
     const selected = soloEditorApp(editor);
     if (selected && selected.id !== app.id) throw new Error('SOLO_WAKE_APP_ID_MISMATCH');
     return selected?.name === app.name;
-  });
+  }, 'SOLO_WAKE_SELECTED_CHIP_NOT_VISIBLE');
   // Append through the editor so ProseMirror serializes the native app node.
   // Never insert a synthetic chip or replace the editor after selection.
   if (!focusEditorAtEnd(editor) || !document.execCommand('insertText', false, text))

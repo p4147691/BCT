@@ -99,6 +99,26 @@ class SoloStartRecoveryTests(unittest.TestCase):
             for table in ("loop_recipe_v2_runs", "loop_recipe_detail_plans", "delayed_send_watches"):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0], 0)
 
+    def test_private_receipt_must_match_both_reads_before_any_send(self):
+        app = "asdk_app_" + "2" * 32
+        self.flow.expected_app_id = app
+        capture = {"schema":1, "status":"BOUND", "captureId":"3"*32, "appId":app, "sha256":self.sha,
+                   "submittedAt":self.now, "tabId":2, "windowId":3, "conversationKey":self.target["conversation_key"],
+                   "turnKey":self.key+":0:user"}
+        self.first["soloSubmission"] = capture
+        for change, code in (({"status":"RECEIPT_MISSING"}, "RECEIPT_MISSING"), ({"appId":"different"}, "APP_CHANGED"),
+                             ({"tabId":9}, "TAB_CHANGED"), ({"sha256":"0"*64}, "ORIGINAL_HASH_MISMATCH"),
+                             ({"captureId":"4"*32}, "RECEIPT_CHANGED")):
+            with self.subTest(code=code):
+                self.second["soloSubmission"] = {**capture, **change}
+                with self.assertRaisesRegex(ValueError, code):
+                    self.dispatch()
+        self.assertFalse(self.native.wakes)
+        self.second["soloSubmission"] = capture
+        self.assertEqual(self.dispatch()["status"], "APPLIED")
+        self.assertEqual(self.native.wakes[0]["extra"]["soloWakeOrigin"],
+                         dict(turnKey=capture["turnKey"],sha256=self.sha,captureId=capture["captureId"],appId=app))
+
     def test_missing_duplicate_different_room_or_unlinked_terminal_cannot_reserve(self):
         for field, value in (("conversationKey", str(uuid.uuid4())), ("tabId", 8), ("windowId", 9),
                              ("latestUserTextOccurrenceCount", 0), ("latestUserTextOccurrenceCount", 2),

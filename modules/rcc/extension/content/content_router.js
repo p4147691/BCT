@@ -356,6 +356,12 @@ if (message.type === 'relay:readLatestAssistant') {
   Promise.resolve().then(async () => {
     const expectedConversationKey = String(message.conversationKey || '').trim().toLowerCase();
     const actualConversationKey = currentConversationKey();
+    if (message.observeSoloDraft === true && !expectedConversationKey && location.pathname === '/') {
+      const editor = soloBlankEditor();
+      const app = editor && soloDraftIdentity(editor);
+      if (!editor || !app) return {ok:false, error:editor ? 'SOLO_DRAFT_APP_UNVERIFIED' : 'SOLO_DRAFT_COMPOSER_UNVERIFIED'};
+      return {ok:true, schema:1, appId:app.id, sha256:await app.digest, observedAt:Date.now(), userTurns:0};
+    }
     if (!expectedConversationKey || actualConversationKey !== expectedConversationKey) {
       return { ok: false, error: 'READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH' };
     }
@@ -433,6 +439,9 @@ if (message.type === 'relay:readLatestAssistant') {
         && typeof retainSoloAppForSourceCheck === 'function') retainSoloAppForSourceCheck(actualConversationKey);
     const progress = message.verifySoloProgress === true && !terminal && latestUserUnit
       ? await visibleSoloProgressSha256(latestUserUnit, assistantUnits) : '';
+    const intake = message.captureFirstSubmit === true && message.verifySoloProgress === true
+      && typeof soloOriginalIntake === 'function' ? await soloOriginalIntake(actualConversationKey) : null;
+    if (intake) delete intake.name;
     const responseSha256 = responseText ? await newChatTextSha256(responseText) : '';
     if (currentConversationKey() !== actualConversationKey || conversationMessageRoot() !== root) {
       return {ok: false, error: 'READ_LATEST_ASSISTANT_PANE_CHANGED'};
@@ -440,7 +449,7 @@ if (message.type === 'relay:readLatestAssistant') {
     return {
       ok: true, conversationKey: actualConversationKey, ...(firstSubmitSource && {firstSubmitSource}),
       ...(recovery && {firstSubmitRecovery: recovery}),
-      ...(submitState && {firstSubmitObservation: submitState}),
+      ...(submitState && {firstSubmitObservation: submitState}), ...(intake && {soloSubmission: intake}),
       ...(submitState === 'RELEASED' && firstSubmitReleaseReason && {firstSubmitReleaseReason}),
       ...(message.verifySoloProgress === true && {visibleSoloProgressSha256: progress}),
       observationState: node ? (terminal ? 'TERMINAL' : 'IN_PROGRESS') : 'EMPTY',

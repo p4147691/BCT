@@ -56,7 +56,7 @@ WITNESS = contextvars.ContextVar("private_source_witness", default=None)
 LOG_LOCK = threading.Lock()
 LOOP_ACTIONS = {"outline", "prepare_solo", "start_solo", "status", "save_plan", "record_progress",
                 "decide", "decide_continue", "decide_complete"}
-FIELDS = (*room.FIELDS, "inputReady", "responseTurnCount", "responseSha256", "responseLength")
+FIELDS = (*room.FIELDS, "soloSubmission", "inputReady", "responseTurnCount", "responseSha256", "responseLength")
 
 
 def audit(file, **data):
@@ -241,7 +241,7 @@ async def build_private_app():
     DB.parent.mkdir(exist_ok=True)
     store=Store(DB)
     operations=TracedOperations(store=store,policy=Policy(room.TREE/"bct.toml"))
-    recovery = SoloStartRecovery(store) if (ROOT / "startup-recovery.json").is_file() else None
+    recovery = SoloStartRecovery(store, expected_app_id=room.APP_ID) if (ROOT / "startup-recovery.json").is_file() else None
     browser=BrowserFeature(PrivateRcc(store, recovery),store=store)
     browser.solo_start_recovery = recovery
     for feature in (browser,ConversationNetworkUpdateFeature(store),FileReadFeature(store),TestFeature()):
@@ -326,7 +326,7 @@ async def build_private_app():
             result = recovery.observe_before_first_watch(work, target, scope["source_sha"], scope["at_ms"], snapshot,
                         lambda route: read_bound(scope, route["conversation_key"]), operations)
         except LoopContractError as error:
-            if str(error) in {"PRIVATE_SOURCE_NOT_UNIQUE", "PRIVATE_SOURCE_RENDERED_HASH_MISMATCH",
+            if str(error).startswith("SOLO_WAKE_INTAKE_") or str(error) in {"PRIVATE_SOURCE_NOT_UNIQUE", "PRIVATE_SOURCE_RENDERED_HASH_MISMATCH",
                               "SOLO_START_DELIVERY_TARGET_CHANGED", "SOLO_START_RESERVATION_EXPIRED"}:
                 stop(str(error))
             raise

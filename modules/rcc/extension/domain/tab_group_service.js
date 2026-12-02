@@ -83,6 +83,14 @@ async function getLatestAssistantMessage(message) {
   const tabId = Number(message?.tabId);
   const windowId = Number(message?.windowId);
   const conversationKey = String(message?.conversationKey || '').trim().toLowerCase();
+  if (message.observeSoloDraft === true && conversationKey === '') {
+    const tab = await browserGateway.getExactTab(tabId);
+    if (!Number.isSafeInteger(tabId) || tabId < 1 || !Number.isSafeInteger(windowId) || windowId < 1
+        || Number(tab?.windowId) !== windowId || !/^https:\/\/chatgpt\.com\/(?:[?#].*)?$/.test(tab?.url || ''))
+      return {ok:false, error:'SOLO_DRAFT_TAB_CHANGED'};
+    const reply = await browserGateway.sendWithReceiver(tabId, {type:'relay:readLatestAssistant', observeSoloDraft:true});
+    return {...reply, tabId, windowId};
+  }
   if (!Number.isSafeInteger(tabId) || tabId < 1 || !Number.isSafeInteger(windowId) || windowId < 1
       || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(conversationKey)) {
     throw new Error('READ_LATEST_ASSISTANT_IDENTITY_INVALID');

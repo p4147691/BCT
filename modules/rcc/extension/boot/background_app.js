@@ -34,9 +34,13 @@ const RccBackgroundApp = Object.freeze({
     observationGateway.registerTabListeners({
       onCreated: (tab) => { handleEndpointTabCreated(tab).catch(() => {}); },
       onUpdated: (tabId, changeInfo, tab) => {
+        if (changeInfo.url) updateSoloSubmission(tabId, row => soloSubmissionAtUrl(row, changeInfo.url)).catch(() => {});
         handleEndpointTabUpdated(tabId, changeInfo, tab).catch(() => {});
       },
-      onRemoved: (tabId) => { handleEndpointTabRemoved(tabId).catch(() => {}); },
+      onRemoved: (tabId) => {
+        updateSoloSubmission(tabId, () => null).catch(() => {});
+        handleEndpointTabRemoved(tabId).catch(() => {});
+      },
       onMoved: (tabId) => { handleEndpointTabMoved(tabId).catch(() => {}); },
     });
     connectNativeHost();
