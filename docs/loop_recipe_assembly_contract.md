@@ -276,6 +276,12 @@ compare the last screen observation before the call with the RCC observation.
 Read the sibling `<receipt_id>.json` identified by the tool's source_capture
 result. Match the conversation UUID to the test URL. Ordered `scan_events`
 identify a failed candidate or an exclusion by position and reason.
+For a candidate read that fails during this scan, `candidate_read_errors` records
+the one-based position, an allowlisted code and the Core observation time
+(`observed_at_unix_ns`). The code distinguishes attachment mismatches, verified
+page access denial and RCC transport errors. An unrecognized reply error is
+recorded as `RCC_READ_ERROR_UNCLASSIFIED`. These events omit the candidate's
+identity, request ID, message content and raw error text.
 The read_started and read_finished timestamps bracket the Core read in Unix nanoseconds. RCC's
 observedAt uses Unix milliseconds. NOT_VISITED means the resolver never reached
 the selected attachment. NO_REPLY and NO_ENVELOPE have no RCC source evidence.

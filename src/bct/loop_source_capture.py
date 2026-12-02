@@ -8,13 +8,27 @@ import re
 import time
 import uuid
 
-from bct.integrations.rcc import observation_error_code
+from bct.integrations.rcc import RelayEffectUnknown, RelayUnavailable, observation_error_code
+from bct.loop_solo_origin import peer_access_denied
 from bct.trace_timing import TRACE_ID
 
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _TURN = rf"(?:{_UUID}(?::[0-9]{{1,8}}:(?:user|assistant))?|(?:conversation-turn|fallback-turn|turn)-[0-9]{{1,8}})"
 _ATTACHMENT = ("instance_id", "session_id", "window_id", "tab_id")
+_LATEST_READ_ERRORS = (
+    "READ_LATEST_ASSISTANT_IDENTITY_INVALID", "READ_LATEST_ASSISTANT_IDENTITY_MISMATCH",
+    "READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH", "READ_LATEST_ASSISTANT_TOO_LARGE",
+    "READ_LATEST_ASSISTANT_UNAVAILABLE", "READ_LATEST_ASSISTANT_FAILED",
+)
+_CANDIDATE_ERRORS = (
+    "LOOP_NODE_OBSERVATION_STALE", "LOOP_NODE_NOT_EXACT_IDLE", "LOOP_RCC_TARGET_NOT_UNIQUE",
+    "LOOP_RCC_ATTACHMENT_MISMATCH", "LOOP_RCC_ID_INVALID", "LOOP_RCC_TAB_INVALID",
+    "DELAYED_TARGET_NOT_EXACT", "DELAYED_TARGET_SESSION_MISMATCH", "DELAYED_TARGET_TAB_MISMATCH",
+    "DELAYED_TARGET_WINDOW_MISMATCH", "RCC_TARGET_REFERENCE_STATE_INVALID",
+    "RCC_TARGET_REFERENCE_STATE_UNAVAILABLE", "RCC_PAGE_ACCESS_DENIED", "RCC_READ_NO_ENVELOPE",
+    *_LATEST_READ_ERRORS,
+)
 
 
 def _identifier(value, pattern):
@@ -176,6 +190,40 @@ class SoloSourceCapture:
         # Ordered scan diagnostics must not retain another conversation's text or identity.
         self.record.setdefault("scan_events", []).append({"position": position, "reason": reason})
 
+    def candidate_read_error(self, position, error):
+        """Keep one fixed error code from the actual candidate read, without peer identifiers."""
+        if (isinstance(error, Exception) and str(error) == "RCC_TARGET_REFERENCE_STATE_UNAVAILABLE"
+                and isinstance(error.__cause__, (RelayUnavailable, RelayEffectUnknown))):
+            error = error.__cause__
+        reason = str(error)
+        code = observation_error_code(reason)
+        if code is None:
+            if reason in _CANDIDATE_ERRORS:
+                code = reason
+            elif isinstance(error, (RelayUnavailable, RelayEffectUnknown)):
+                code = "RCC_TRANSPORT_ERROR"
+            else:
+                code = "RCC_READ_ERROR_UNCLASSIFIED"
+        self.record.setdefault("candidate_read_errors", []).append({
+            "position": position, "code": code, "observed_at_unix_ns": time.time_ns(),
+        })
+
+    def candidate_reply(self, position, reply, expected_key):
+        if not reply:
+            return
+        if not isinstance(reply, dict):
+            self.candidate_read_error(position, "RCC_READ_ERROR_UNCLASSIFIED")
+            return
+        if reply.get("ok") is not True:
+            error = reply.get("error")
+            if peer_access_denied(reply):
+                error = "RCC_PAGE_ACCESS_DENIED"
+            elif error not in _LATEST_READ_ERRORS:
+                error = "RCC_READ_ERROR_UNCLASSIFIED"
+            self.candidate_read_error(position, error)
+        elif reply.get("conversationKey") != expected_key:
+            self.candidate_read_error(position, "READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH")
+
     def roster_read(self, phase, roster, unavailable, decision, view_error=None):
         """Record this call's projection, including a failed lookup before any tab was read."""
         observation = roster.get("observation") or {}
@@ -272,11 +320,7 @@ class SoloSourceCapture:
                     invalid.append(key)
         if "error" in response:
             error = response["error"]
-            if error is None or error in (
-                "READ_LATEST_ASSISTANT_IDENTITY_INVALID", "READ_LATEST_ASSISTANT_IDENTITY_MISMATCH",
-                "READ_LATEST_ASSISTANT_CONVERSATION_MISMATCH", "READ_LATEST_ASSISTANT_TOO_LARGE",
-                "READ_LATEST_ASSISTANT_UNAVAILABLE", "READ_LATEST_ASSISTANT_FAILED",
-            ):
+            if error is None or error in _LATEST_READ_ERRORS:
                 values["error"] = error
             else:
                 invalid.append("error")

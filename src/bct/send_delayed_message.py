@@ -1680,12 +1680,19 @@ class SendDelayedMessageService:
         return (session_id, int(target["tabId"]), int(target["windowId"]))
 
     def latest(self, *, instance_id: str, conversation_key: str, expected_attachment=None,
-               capture_first_submit=False, verify_solo_progress=False):
+               capture_first_submit=False, verify_solo_progress=False, on_read_error=None):
         import secrets
         session, tab, window = self._locate(instance_id, conversation_key)
         if expected_attachment is not None and (session, tab, window) != expected_attachment:
+            if on_read_error is not None:
+                if session != expected_attachment[0]:
+                    on_read_error("DELAYED_TARGET_SESSION_MISMATCH")
+                elif tab != expected_attachment[1]:
+                    on_read_error("DELAYED_TARGET_TAB_MISMATCH")
+                else:
+                    on_read_error("DELAYED_TARGET_WINDOW_MISMATCH")
             return {}
-        return self.browser_feature.client.request(
+        reply = self.browser_feature.client.request(
             instance_id=instance_id,
             request_id="delayed-read-" + secrets.token_hex(12),
             command="read-latest-assistant",
@@ -1695,6 +1702,9 @@ class SendDelayedMessageService:
                    **({"verifySoloProgress": True} if verify_solo_progress and expected_attachment is not None else {})},
             timeout_s=5.0,
         )
+        if on_read_error is not None and not reply:
+            on_read_error("RCC_READ_NO_ENVELOPE")
+        return reply
 
     def _activity_for(self, row: dict) -> dict:
         """Read the existing RCC DOM activity signal for one exact watched chat."""

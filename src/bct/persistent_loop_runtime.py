@@ -13,6 +13,7 @@ import hmac
 import json
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, Coroutine
 
 from bct.core.models import PreconditionError, Principal
@@ -220,6 +221,7 @@ class PersistentLoopCoordinator:
         def read_exact(key, pinned_target=None, position=None):
             capture_target = False
             exclusion_only = False
+            on_read_error = partial(capture.candidate_read_error, position) if capture and position is not None else None
             try:
                 try:
                     target = LoopSelfDispatcher.exact_route(snapshot, key, require_idle=False)
@@ -241,12 +243,17 @@ class PersistentLoopCoordinator:
                     expected_attachment=(target["session_id"], target["tab_id"], target["window_id"]),
                     **({"capture_first_submit": True} if capture_target else {}),
                     **({"verify_solo_progress": True} if verify_progress else {}),
+                    **({"on_read_error": on_read_error} if on_read_error else {}),
                 )
+                if on_read_error:
+                    capture.candidate_reply(position, observed, key)
                 if capture_target:
                     capture.received(observed, texts)
             except LoopContractError:
                 raise
             except (LoopStateError, PreconditionError, RelayUnavailable, RelayEffectUnknown, ValueError) as exc:
+                if on_read_error:
+                    on_read_error(exc)
                 if capture_target:
                     capture.read_failed(exc)
                 if exclusion_only:

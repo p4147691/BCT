@@ -984,7 +984,7 @@
         },
         {
           "path": "src/bct/loop_source_capture.py",
-          "symbol": "SoloSourceCapture / record_solo_start_missing (same-call source observations and body-free input receipts)"
+          "symbol": "SoloSourceCapture / record_solo_start_missing (same-call source observations, candidate errors by position, and body-free input receipts)"
         },
         {
           "path": "src/bct/loop_solo_start.py",
