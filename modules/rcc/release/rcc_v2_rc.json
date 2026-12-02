@@ -103,13 +103,13 @@
       },
       {
         "path": "content/content_router.js",
-        "size": 31552,
-        "sha256": "1210ae32f736e62b18275949cb3cca24e55c408249c64323fe7600ab4f9eb042"
+        "size": 31748,
+        "sha256": "b3e40864f4b9b19f0d5333f4c8c79e7c7f6272a3cc07980f1d92f6611af9c76f"
       },
       {
         "path": "content/conversation_dom.js",
-        "size": 45447,
-        "sha256": "b7775d277f11ebbf3fb74e1d75158d3238032467944b14fc880f5d12dc256d57"
+        "size": 45836,
+        "sha256": "548aff27a94a13bfa263469d844536090500e58d8ee90f7b477cf6a38f3ca55a"
       },
       {
         "path": "content/conversation_rename.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "1fe8d5dd74929dffe11404d484ff397e76854acefefbb024c2f489d6d7d86d39"
+    "aggregateSha256": "be39177f9674a5e8bc61bed706b3d28238f62509633719a50d93fd7a5de4c2f3"
   },
   "activeLoaderGraph": {
     "background": [
