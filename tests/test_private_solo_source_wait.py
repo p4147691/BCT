@@ -64,6 +64,25 @@ class PrivateSourceWaitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "PREPARE_REQUIRED"):
             self.wait.start_witness()
 
+    def test_linked_terminal_can_be_followed_only_by_fresh_active_same_source(self):
+        pending = self.pending()
+        ticket = pending["continuation_id"]
+        terminal = self.sample(1, terminal=True, generating=False, observationState="TERMINAL",
+                               completedLatestUserTurnKey=self.turn, responseTurnKey=self.turn,
+                               responseSourceUserTurnKey=self.key, responseSourceUserSha256=self.sha,
+                               responseSourceUserTextOccurrenceCount=1)
+        ended = self.observe(terminal, ticket)
+        self.assertFalse(ended["plan_saved"])
+        self.assertIsNone(self.wait.pending_ticket(now_ms=self.now))
+        self.assertEqual(ended["continuation_id"], ticket)
+        with self.assertRaisesRegex(ValueError, "PREPARE_REQUIRED"):
+            self.wait.start_witness()
+        self.assertEqual(self.observe(self.sample(), ticket)["status"], "SOURCE_PENDING")
+        self.assertEqual(self.observe(self.sample(1), ticket)["status"], "SOURCE_PENDING")
+        marker = hashlib.sha256(pending["display_line"].encode()).hexdigest()
+        self.assertEqual(self.observe(self.sample(1, visibleSoloProgressSha256=marker), ticket)["status"], "READY")
+        verify_candidate_read(*self.wait.start_witness(), self.sample(1))
+
     def test_reject_duplicate_wrong_room_missing_digest_stale_and_mixed_sources(self):
         for changes, code in [
             ({"latestUserTextOccurrenceCount":2}, "NOT_UNIQUE"),

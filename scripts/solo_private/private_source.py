@@ -166,8 +166,6 @@ class SourceWait:
             state, key = row["state"], row["turn_key"]
             if state.startswith("PRIVATE_"):
                 raise ValueError(state)
-            if state == "SOURCE_CONFIRMED_AFTER_RESPONSE":
-                return {"status": state, "source_turn_key": key, "plan_saved": False}
             try:
                 if now < row["opened"] or now - row["opened"] >= self.lifetime_ms:
                     raise ValueError("PRIVATE_SOURCE_WAIT_EXPIRED")
@@ -177,13 +175,13 @@ class SourceWait:
                 if (reply["observedAt"] < row["observed"] or db.execute(
                         "SELECT 1 FROM source_reads WHERE request_id=?", (reply["requestId"],)).fetchone()):
                     raise ValueError("PRIVATE_SOURCE_STALE_OBSERVATION")
-                if row["turn_key"] and key != row["turn_key"]:
+                if key and row["turn_key"] and key != row["turn_key"]:
                     raise ValueError("PRIVATE_SOURCE_CHANGED_BEFORE_CORE_READ")
                 if observed == "VISIBLE":
                     # The caller's chat is not a trusted field of the stdio request.
                     # A token returned to another conversation cannot make this line
                     # appear after the reserved user turn in the selected pane.
-                    if state in {"NEW", "PENDING"}:
+                    if state != "READY":
                         marker = reply.get("visibleSoloProgressSha256")
                         expected = _rcc_submitted_text_sha256(row["marker"])
                         if marker and marker != expected:
@@ -191,17 +189,24 @@ class SourceWait:
                         observed = "READY" if marker == expected else "PENDING"
                     else:
                         observed = "READY"
-                if observed == "PENDING" and state == "READY":
-                    raise ValueError("PRIVATE_SOURCE_CHANGED_BEFORE_CORE_READ")
                 db.execute("INSERT INTO source_reads VALUES (?)", (reply["requestId"],))
                 db.execute("UPDATE source_wait SET state=?,turn_key=?,observed=?,issued=?",
-                           (observed, key, reply["observedAt"], row["issued"] or observed == "PENDING"))
+                           (observed, key or row["turn_key"], reply["observedAt"], row["issued"] or observed != "READY"))
             except ValueError as error:
                 db.execute("UPDATE source_wait SET state=?", (str(error),))
                 db.commit()
                 raise
             if observed == "PENDING":
                 return self._pending(row)
+            if observed == "SOURCE_CONFIRMED_AFTER_RESPONSE":
+                # A closed response proves the source identity only. If the same
+                # tool conversation continues, require a later active read of
+                # that specific first turn and the assistant's visible marker.
+                return {"status": observed, "source_turn_key": key, "plan_saved": False,
+                        "continuation_id": row["ticket"], "display_line": row["marker"],
+                        "next_action": "The last observed response ended. If you are still continuing the original "
+                                       "request here, show display_line as assistant progress and call prepare_solo "
+                                       "with the same work_id, instruction_text and continuation_id for a fresh read."}
             return {"status": observed, "source_turn_key": key, "observed_at": reply["observedAt"]}
 
     def pending_ticket(self, *, now_ms=None):
