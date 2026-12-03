@@ -16,10 +16,11 @@ TURN = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:0:user")
 TARGET_FIELDS = ("instance_id", "session_id", "tab_id", "window_id", "conversation_key")
 
 
-def recovery_message(ticket):
+def recovery_message(ticket, version=1):
+    app = "처음 선택한 앱에서 작업 정보를 확인하고" if version == 2 else "비공개 앱에서 프로젝트 정보를 읽고"
     return (
         f"BCT 시작 복구 알림 · 복구번호 {ticket}\n"
-        "이 대화의 첫 사용자 요청을 이어가 주세요. 비공개 앱에서 프로젝트 정보를 읽고 "
+        f"이 대화의 첫 사용자 요청을 이어가 주세요. {app} "
         "prepare_solo에 첫 사용자 요청 원문과 이 알림의 복구번호(continuation_id)를 전달해 주세요. "
         "안내에 따라 첫 계획과 Watch를 저장하고 1턴 작업과 다음 지시를 기록해 주세요."
     )
@@ -28,9 +29,10 @@ def recovery_message(ticket):
 class SoloStartRecovery:
     """Has no public tool. Only a trusted intake/observer can reserve a delivery."""
 
-    def __init__(self, store, *, expected_app_id=None):
+    def __init__(self, store, *, expected_app_id=None, message_version=1):
         self.store = store
         self.expected_app_id = expected_app_id
+        self.message_version = message_version
         with store.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS solo_start_wakes (
                 work_id TEXT NOT NULL, owner TEXT NOT NULL, epoch INTEGER NOT NULL,
@@ -42,6 +44,10 @@ class SoloStartRecovery:
                 PRIMARY KEY (work_id, epoch))""")
             if "app_intake" not in {r[1] for r in db.execute("PRAGMA table_info(solo_start_wakes)")}:
                 db.execute("ALTER TABLE solo_start_wakes ADD COLUMN app_intake TEXT")
+            if "trigger_rendered_sha" not in {r[1] for r in db.execute("PRAGMA table_info(solo_start_wakes)")}:
+                db.execute("ALTER TABLE solo_start_wakes ADD COLUMN trigger_rendered_sha TEXT")
+            if "message_version" not in {r[1] for r in db.execute("PRAGMA table_info(solo_start_wakes)")}:
+                db.execute("ALTER TABLE solo_start_wakes ADD COLUMN message_version INTEGER NOT NULL DEFAULT 1")
 
     def record(self, work):
         with self.store._readonly() as db:
@@ -151,7 +157,7 @@ class SoloStartRecovery:
         NodeRecoveryLedger(self.store).assert_send_allowed(work_id=work.work_id, conversation_key=target["conversation_key"])
         op = "loop-send-" + secrets.token_hex(16)
         ticket = secrets.token_hex(16)
-        text = recovery_message(ticket)
+        text = recovery_message(ticket, self.message_version)
         with self.store.transaction() as db:
             existing = db.execute("SELECT operation_id FROM solo_start_wakes WHERE work_id=? AND epoch=?",
                                   (work.work_id,work.assignment_epoch)).fetchone()
@@ -168,11 +174,11 @@ class SoloStartRecovery:
                 raise LoopContractError("SOLO_START_ALREADY_OWNED_OR_UNRESOLVED")
             db.execute("""INSERT INTO solo_start_wakes
                        (work_id,owner,epoch,target,original_key,original_sha,terminal_read,confirmed_read,
-                        terminal_at,response_sha,operation_id,ticket,wake_sha,expires,app_intake)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        terminal_at,response_sha,operation_id,ticket,wake_sha,expires,app_intake,message_version)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (work.work_id,work.owner_principal_id,work.assignment_epoch,json.dumps(target,sort_keys=True),
                         key,original_sha,first["requestId"],confirm["requestId"],confirm["observedAt"],response_sha,
-                        op,ticket,digest(text),submitted+600_000,json.dumps(intake) if intake else None))
+                        op,ticket,digest(text),submitted+600_000,json.dumps(intake) if intake else None,self.message_version))
         # The reservation survives a crash before or after dispatch. A second
         # observer only reconciles the exact Operation and never clicks again.
         receipt = operations.run(principal=Principal(work.owner_principal_id,"solo-start-recovery",frozenset({"browser"})),
@@ -206,14 +212,16 @@ class SoloStartRecovery:
             raise LoopContractError("SOLO_START_ORIGINAL_INSTRUCTION_REQUIRED")
         return row
 
-    def remember_trigger(self, row, target, turn_key):
+    def remember_trigger(self, row, target, turn_key, rendered_sha=None):
         if (self.target(row) != {k:target[k] for k in TARGET_FIELDS} or not TURN.fullmatch(str(turn_key))
                 or turn_key == row["original_key"]):
             raise LoopContractError("SOLO_START_WAKE_TURN_UNVERIFIED")
         with self.store.transaction() as db:
-            if db.execute("""UPDATE solo_start_wakes SET trigger_key=? WHERE operation_id=?
-                          AND (trigger_key IS NULL OR trigger_key=?)""",
-                          (turn_key,row["operation_id"],turn_key)).rowcount != 1:
+            rendered_sha = rendered_sha or row["wake_sha"]
+            if db.execute("""UPDATE solo_start_wakes SET trigger_key=?, trigger_rendered_sha=? WHERE operation_id=?
+                          AND (trigger_key IS NULL OR trigger_key=?)
+                          AND (trigger_rendered_sha IS NULL OR trigger_rendered_sha=?)""",
+                          (turn_key,rendered_sha,row["operation_id"],turn_key,rendered_sha)).rowcount != 1:
                 raise LoopContractError("SOLO_START_WAKE_TURN_CHANGED")
 
     def origin_for_send(self, operation_id, extra, text, instance_id, first_watch=None):
@@ -239,7 +247,8 @@ class SoloStartRecovery:
         target = self.target(row)
         return bool(row["trigger_key"] and ctx.get("source_proof_kind")=="RCC_PREARM_USER_TURN"
                     and ctx.get("work_id")==row["work_id"] and ctx.get("assignment_epoch")==row["epoch"]
-                    and ctx.get("source_user_turn_key")==row["trigger_key"] and ctx.get("source_user_sha256")==row["wake_sha"]
+                    and ctx.get("source_user_turn_key")==row["trigger_key"]
+                    and ctx.get("source_user_sha256")==(row.get("trigger_rendered_sha") or row["wake_sha"])
                     and all(ctx.get("watched_"+k)==target[k] for k in ("session_id","tab_id","window_id"))
                     and ctx.get("instance_id")==target["instance_id"] and ctx.get("conversation_key")==target["conversation_key"])
 

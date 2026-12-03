@@ -354,6 +354,11 @@ def validate_instance_id(value: object) -> str:
 
 
 def discover_instance_ids() -> list[str]:
+    # A dedicated runtime may bind one native host. Apply this at discovery
+    # as well as transport resolution so Monitor and recovery see one roster.
+    pinned = os.environ.get("BCT_RCC_ONLY_INSTANCE")
+    if pinned is not None:
+        pinned = validate_instance_id(pinned)
     try:
         names = os.listdir(PIPE_ROOT)
     except OSError:
@@ -362,6 +367,7 @@ def discover_instance_ids() -> list[str]:
         name[len(PIPE_PREFIX):]
         for name in names
         if name.startswith(PIPE_PREFIX)
+        and (pinned is None or name == PIPE_PREFIX + pinned)
         and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", name[len(PIPE_PREFIX):])
     )
 

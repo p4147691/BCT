@@ -315,3 +315,19 @@ included a rejected proof, or supplied one that passed the Core envelope checks.
 The submitted hash match is recorded separately.
 On a reread the receipt retains previous selected-tab envelopes with their
 own request IDs and times in `prior_reads`; the last read remains at top level.
+
+### First response followed by a Core wake
+
+When the user requests an acknowledgment before planning, the selected app calls
+`accept_solo` with its owned Work and the original instruction. It finishes its
+first response with the returned receipt line. Core checks the terminal response
+digest against this receipt and verifies the original app, instruction, and
+unique native turn on the same tab in two fresh observations. Core reserves one
+send before contacting the browser. An uncertain reservation survives restart.
+The wake carries a continuation ID for `prepare_solo`. The chat then calls
+`start_solo` to store its first plan and register its Watch.
+
+This flow requires RCC's bound `soloSubmission` evidence and app-bound send
+capability. The first receipt expires after ten minutes. The service defaults
+to BCT Control. A dedicated instance can configure the trusted app ID and
+display name together with `BCT_SOLO_APP_ID` and `BCT_SOLO_APP_NAME`.

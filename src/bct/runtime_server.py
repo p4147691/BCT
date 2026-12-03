@@ -334,6 +334,32 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def validate_boot_profile(policy_path, runtime_root, service_name, port):
+    """Use the packaged authority by default; allow a disjoint rehearsal instance."""
+    import tomllib
+    from .features.deploy import DeploymentProfiles, _validate_profile_start_allowed
+
+    profiles = DeploymentProfiles(policy_path)
+    if os.environ.get("BCT_PACKAGE_REHEARSAL") == "1":
+        names = tomllib.loads(policy_path.read_text(encoding="utf-8"))["deployment"]["profiles"]
+        for name in names:
+            live = profiles.get(name)
+            if (runtime_root.is_relative_to(live.runtime_root) or live.runtime_root.is_relative_to(runtime_root)
+                    or port == live.port or service_name == live.service_name):
+                raise RuntimeError("REHEARSAL_PRODUCTION_PROFILE_CONFLICT")
+        if not re.fullmatch(r"[a-f0-9]{32}", os.environ.get("BCT_RCC_ONLY_INSTANCE", "")):
+            raise RuntimeError("REHEARSAL_LOCAL_RCC_BINDING_REQUIRED")
+        # This file configures the instance address only. The BCT policy and
+        # executable modules still come from the byte-identical release.
+        profiles = DeploymentProfiles(runtime_root / "config" / "rehearsal.toml")
+        selected = profiles.for_runtime_root(runtime_root)
+        if selected.port != port or selected.service_name != service_name:
+            raise RuntimeError("REHEARSAL_INSTANCE_PROFILE_MISMATCH")
+    else:
+        selected = profiles.for_runtime_root(runtime_root)
+    _validate_profile_start_allowed(profiles, selected)
+
+
 def main() -> int:
     arguments = parse_arguments()
     runtime_root = Path(arguments.runtime_root).resolve()
@@ -342,17 +368,17 @@ def main() -> int:
     policy_path = release_root / "bct.toml"
     if not policy_path.is_file():
         raise RuntimeError("RUNTIME_POLICY_MISSING")
-    from .features.deploy import DeploymentProfiles, _validate_profile_start_allowed
-    runtime_profiles = DeploymentProfiles(policy_path)
-    _validate_profile_start_allowed(
-        runtime_profiles, runtime_profiles.for_runtime_root(runtime_root)
-    )
+    validate_boot_profile(policy_path, runtime_root, arguments.service_name, arguments.port)
     bct = BCT(
         state_path=runtime_root / "state" / "state.sqlite",
         policy_path=policy_path,
         data_root=runtime_root.parent / "data",
     )
     from .send_delayed_message import SendDelayedMessageService
+    from .solo_start_intake import SoloStartIntake
+    bct.solo_start_intake = SoloStartIntake.configured(bct.store)
+    bct.solo_start_recovery = bct.solo_start_intake.recovery
+    bct.operations._features["browser"].solo_start_recovery = bct.solo_start_recovery
     from .background_operations import recover_orphaned_orchestration_operations
     orphan_recoveries = ([] if (runtime_root / "BCT_MAINTENANCE.PAUSE").is_file()
                          else recover_orphaned_orchestration_operations(bct))
@@ -670,6 +696,7 @@ def main() -> int:
                     report_outcomes = result_dispatcher.run_once(snapshot=snapshot, limit=4)
                     previous_snapshot = snapshot
                 public_events = public_loop.run_once(limit=4)
+                bct.solo_start_intake.poll(status_snapshot, public_loop.service, bct.operations)
                 state["loop_recipe_recovery"] = {
                     "enabled": True, "mode": "EXACT_SELF_AND_SUCCESSOR_RECOVERY",
                     "runs": int(state["loop_recipe_recovery"].get("runs", 0)) + 1,

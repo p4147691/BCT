@@ -1238,11 +1238,11 @@
           "symbol": "SoloStartRecovery.dispatch"
         },
         {
-          "path": "scripts/solo_private/isolated_app.py",
-          "symbol": "build_private_app"
+          "path": "src/bct/solo_start_intake.py",
+          "symbol": "SoloStartIntake.poll"
         }
       ],
-      "contract": "Reserve one recovery notification after two fresh RCC reads link the ended reply to its unique original. A private intake pairs the trusted composer app and instruction digest in Chrome tab-scoped storage and compares both to the first canonical turn on each wake.",
+      "contract": "accept_solo reserves an owned Work and returns a unique receipt line. The runtime observer verifies the exact terminal receipt, app-bound original submission and attachment twice before reserving its one wake. prepare_solo checks the wake ticket and native turn before the first plan and Watch.",
       "effects": [
         "durable-operation-reservation",
         "same-conversation-app-wake"
@@ -1255,7 +1255,8 @@
         "no-plan-or-decision-from-observer"
       ],
       "used_by": [
-        "private-solo-app"
+        "runtime-server",
+        "bct_loop_recipe"
       ],
       "tests": [
         "tests/test_solo_start_recovery.py"

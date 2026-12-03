@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from unittest.mock import patch
 
 from bct.core.models import Work
 from bct.core.operations import OperationCoordinator
@@ -16,6 +17,8 @@ from bct.features.rcc import BrowserFeature
 from bct.loop_turns import LoopTurns
 from bct.send_delayed_message import DurableWatchLedger
 from bct.solo_start_recovery import SoloStartRecovery, digest, recovery_message
+from bct.solo_start_intake import SoloStartIntake
+from bct.send_delayed_message import SendDelayedMessageService
 from bct.mcp_server import build_mcp
 from test_loop_self_dispatch import snapshot
 
@@ -74,6 +77,68 @@ class SoloStartRecoveryTests(unittest.TestCase):
                     responseSourceUserTurnKey=self.key+":0:user", responseSourceUserSha256=self.sha,
                     responseSourceUserTextOccurrenceCount=1, completedLatestUserTurnKey=self.key,
                     responseTurnKey=self.key, responseSha256="d"*64, responseLength=5)
+
+    def accepted(self):
+        intake = SoloStartIntake(self.store, "asdk_app_" + "2"*32, "BCT Test")
+        self.operations._features["browser"].solo_start_recovery = intake.recovery
+        ack = intake.accept(self.work, self.original)
+        origin = dict(schema=1, status="BOUND", captureId="3"*32, appId=intake.app_id, sha256=self.sha,
+                      submittedAt=self.now, tabId=2, windowId=3, conversationKey=self.target["conversation_key"],
+                      turnKey=self.key+":0:user")
+        decorated = digest("BCT Test " + self.original)
+        self.native.current_read = dict(self.first, soloSubmission=origin, responseSha256=digest(ack["display_line"]),
+                                        latestUserSha256=decorated, responseSourceUserSha256=decorated)
+        service = SendDelayedMessageService(store=self.store, operations=self.operations,
+                                            browser_feature=self.operations._features["browser"])
+        return intake, service
+
+    def test_packaged_observer_resumes_once_after_restart_and_binds_rendered_watch(self):
+        intake, service = self.accepted()
+        snapshot_now = lambda: {"monitor": snapshot(owner=self.target["conversation_key"])}
+        reopened = SoloStartIntake(self.store, intake.app_id, intake.app_name)
+        self.assertNotIn("display_line", reopened.accept(self.work, self.original))
+        reopened.poll(snapshot_now, service, self.operations)
+        reopened.poll(snapshot_now, service, self.operations)
+        self.assertEqual(len(self.native.wakes), 1)
+        row = reopened.recovery.applied(self.work)
+        ticket = row["ticket"]
+        self.assertNotEqual(row["terminal_read"], row["confirmed_read"])
+        turn = str(uuid.uuid4())+":0:user"
+        rendered = digest("BCT Test " + recovery_message(ticket, 2))
+        self.native.current_read.update(latestUserTurnKey=turn, latestUserSha256=rendered, generating=True,
+                                        terminal=False, completedLatestUserTurnKey="")
+        self.assertEqual(reopened.wake_turn(row, snapshot_now, service)[2], turn)
+        saved = reopened.recovery.record(self.work)
+        self.assertEqual((saved["trigger_key"], saved["trigger_rendered_sha"]), (turn, rendered))
+
+    def test_packaged_observer_refuses_duplicate_other_tab_app_and_other_finished_response(self):
+        intake, service = self.accepted()
+        raw = self.native.current_read
+        snapshot_now = lambda: {"monitor": snapshot(owner=self.target["conversation_key"])}
+        for changes in ({"latestUserTextOccurrenceCount":2}, {"responseSha256":"0"*64},
+                        {"soloSubmission":{**raw["soloSubmission"],"tabId":99}},
+                        {"soloSubmission":{**raw["soloSubmission"],"appId":"asdk_app_"+"4"*32}}):
+            with self.subTest(fields=list(changes)):
+                self.native.current_read = {**raw, **changes}
+                with self.store.transaction() as db:
+                    db.execute("UPDATE solo_start_intakes SET next_read=0")
+                intake.poll(snapshot_now, service, self.operations)
+                self.assertEqual(self.native.wakes, [])
+
+    def test_rehearsal_cannot_override_packaged_runtime_and_only_discovers_its_pipe(self):
+        from bct.integrations import rcc
+        from bct.features.deploy import DeploymentProfiles
+        from bct.runtime_server import validate_boot_profile
+
+        policy = Path(__file__).resolve().parents[1] / "bct.toml"
+        live = DeploymentProfiles(policy).get("bct_runtime_v1")
+        with patch.dict("os.environ", {"BCT_PACKAGE_REHEARSAL":"1", "BCT_RCC_ONLY_INSTANCE":"a"*32}):
+            with self.assertRaisesRegex(RuntimeError, "PRODUCTION_PROFILE_CONFLICT"):
+                validate_boot_profile(policy, live.runtime_root, "rehearsal", 35000)
+            with patch.object(rcc.os, "listdir", return_value=[rcc.PIPE_PREFIX + char*32 for char in "ab"]):
+                self.assertEqual(rcc.discover_instance_ids(), ["a"*32])
+                with self.assertRaises(rcc.RelayUnavailable):
+                    rcc.resolve_instance_id("b"*32)
 
     def dispatch(self, flow=None):
         return (flow or self.flow).dispatch(self.work, self.target, self.sha, self.now-240000,

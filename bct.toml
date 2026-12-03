@@ -245,6 +245,8 @@ files = [
   "src/bct/loop_source_capture.py",
   "src/bct/loop_solo_origin.py",
   "src/bct/loop_solo_start.py",
+  "src/bct/solo_start_recovery.py",
+  "src/bct/solo_start_intake.py",
   "src/bct/persistent_loop_runtime.py",
   "src/bct/persistent_loop_recovery.py",
   "src/bct/background_operations.py",

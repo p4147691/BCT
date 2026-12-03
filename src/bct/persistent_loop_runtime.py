@@ -421,7 +421,8 @@ class PersistentLoopCoordinator:
                 raise LoopContractError("LOOP_SOLO_ORIGIN_LINE_NOT_OBSERVED")
         return matches[0]
 
-    async def prepare_start(self, *, work_id, instruction, solo=False, capture_source=False, origin=None):
+    async def prepare_start(self, *, work_id, instruction, solo=False, capture_source=False, origin=None,
+                            wake_ticket=None, verify_entry=False):
         work = self.commands._owned_work(work_id)
         if not instruction.strip() or len(instruction.strip()) > 12000:
             raise LoopContractError("LOOP_PREPARE_INSTRUCTION_REQUIRED")
@@ -429,15 +430,37 @@ class PersistentLoopCoordinator:
         if capture and origin:
             capture.record["action"] = "start_solo_source_confirmation"
         recovery = getattr(self.runtime.bct, "solo_start_recovery", None) if solo else None
+        intake = getattr(self.runtime.bct, "solo_start_intake", None) if solo else None
+        if intake:
+            instruction = intake.instruction(instruction)
         resumed = recovery.for_instruction(work, instruction.strip()) if recovery else None
         observed_instruction = instruction.strip()
         if resumed:
             from bct.solo_start_recovery import recovery_message
-            observed_instruction = recovery_message(resumed["ticket"])
+            observed_instruction = recovery_message(resumed["ticket"], resumed.get("message_version", 1))
         try:
-            manager, source, turn_key = await self.resolve_start_manager(
-                observed_instruction, capture=capture, solo=solo, origin=origin,
-                confirmation_work=work if solo and capture_source and not origin else None)
+            if resumed and intake:
+                if verify_entry:
+                    if not resumed["trigger_key"]:
+                        raise LoopContractError("SOLO_START_WAKE_PREPARE_REQUIRED")
+                else:
+                    recovery.check_ticket(resumed, wake_ticket)
+                ops = self.runtime.bct.operations
+                service = SendDelayedMessageService(store=self.runtime.bct.store, operations=ops,
+                                                     browser_feature=ops._features["browser"])
+                for attempt in range(4):
+                    try:
+                        manager, source, turn_key = await asyncio.to_thread(
+                            intake.wake_turn, resumed, self.runtime.status_provider, service)
+                        break
+                    except LoopContractError as exc:
+                        if str(exc) != "SOLO_START_WAKE_TURN_PENDING" or attempt == 3:
+                            raise
+                        await asyncio.sleep(1)
+            else:
+                manager, source, turn_key = await self.resolve_start_manager(
+                    observed_instruction, capture=capture, solo=solo, origin=origin,
+                    confirmation_work=work if solo and capture_source and not origin else None)
         except SoloOriginRequired as pending:
             result = {**pending.result, "work_id": work_id}
             if capture:
@@ -457,7 +480,8 @@ class PersistentLoopCoordinator:
         if resumed:
             if source_sha != resumed["wake_sha"]:
                 raise LoopContractError("SOLO_START_WAKE_HASH_CHANGED")
-            recovery.remember_trigger(resumed, manager, turn_key)
+            if not intake:
+                recovery.remember_trigger(resumed, manager, turn_key)
             trigger = {"operation_id": resumed["operation_id"], "turn_key": turn_key, "sha256": source_sha}
             source, turn_key, source_sha = instruction.strip(), resumed["original_key"], resumed["original_sha"]
             payload.extend([resumed["operation_id"], turn_key, source_sha])
@@ -499,7 +523,7 @@ class PersistentLoopCoordinator:
             elif not re.fullmatch(r"loop-entry-[a-f0-9]{32}", entry_context_id):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
             prepared = await self.prepare_start(work_id=work_id, instruction=instruction, solo=solo,
-                                                origin=origin, capture_source=origin is not None)
+                                                origin=origin, capture_source=origin is not None, verify_entry=True)
             if not origin and not hmac.compare_digest(entry_context_id, prepared["entry_context_id"]):
                 raise LoopContractError("LOOP_PREPARED_SOURCE_CHANGED")
             manager, source, turn_key = (prepared["manager"], prepared["instruction_text"],
@@ -1220,6 +1244,11 @@ async def persistent_loop_command(
     input_receipt = None
     capture_source = action == "prepare_solo"
     try:
+        if action == "accept_solo":
+            intake = getattr(runtime.bct, "solo_start_intake", None)
+            if not intake:
+                raise LoopContractError("SOLO_START_OBSERVER_UNAVAILABLE")
+            return await asyncio.to_thread(intake.accept, commands._owned_work(work_id), instruction_text)
         if action == "prepare_solo":
             action, solo = "prepare", True
         if action == "start_solo":
@@ -1233,10 +1262,13 @@ async def persistent_loop_command(
             return {
                 "status": "OK", "effects": "NONE_READ_ONLY",
                 "actions": [
-                    "prepare_solo", "start_solo", "prepare", "discover_supervisor", "prepare_supervisor", "start", "topology",
+                    "accept_solo", "prepare_solo", "start_solo", "prepare", "discover_supervisor", "prepare_supervisor", "start", "topology",
                     "arm", "status", "save_plan", "record_progress", "decide", "decide_continue", "decide_complete", "resume",
                 ],
                 "solo": {
+                    "accept": "For a first reply followed by an automatic wake, accept_solo takes the exact "
+                              "original instruction_text and work_id. Display its unique receipt line and end "
+                              "the response. On the Core wake pass continuation_id to prepare_solo.",
                     "prepare": "Use action=prepare_solo with the exact latest user message and bounded Work. "
                                "For SOURCE_CONFIRMATION_REQUIRED show its display_line verbatim as assistant "
                                "progress in this same response, then pass its entry_context_id to start_solo.",
@@ -1266,7 +1298,7 @@ async def persistent_loop_command(
             }
         if action == "prepare":
             return await coordinator.prepare_start(work_id=work_id, instruction=instruction_text,
-                                                   solo=solo, capture_source=capture_source)
+                                                   solo=solo, capture_source=capture_source, wake_ticket=continuation_id)
         if action == "discover_supervisor":
             return await asyncio.to_thread(coordinator.discover_supervisor, manager_conversation_key)
         if action == "prepare_supervisor":
