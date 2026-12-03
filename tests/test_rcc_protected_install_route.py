@@ -170,6 +170,18 @@ class ProtectedRccRouteTests(unittest.TestCase):
         for action in ("install", "verify-installed", "rollback"):
             self.assertEqual(DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest), route)
 
+    def test_joint_solo_release_pins_all_actions_to_the_same_transition(self):
+        digest = "b2dad396f0c0a7323447ff72bfc40110ff07ef8cbd2a08eb1b6e76b671c3cc06"
+        route = DeployFeature._rcc_route_config("rcc-inspect-composer-rebind", digest)
+        self.assertEqual(route["pinned_manifest_sha256"], digest)
+        self.assertEqual(route["manifest_file"].parent.name, "RCC_SOLO_JOINT_D06D3390")
+        self.assertEqual(route["journal_root"].name, "rcc-guarded-install-solo-joint-d06d3390")
+        for action in ("install", "verify-installed", "rollback"):
+            self.assertEqual(DeployFeature._rcc_route_config(f"rcc-{action}-composer-rebind", digest), route)
+        other = DeployFeature._rcc_route_config("rcc-install-composer-rebind", "0" * 64)
+        self.assertNotEqual(other["pinned_manifest_sha256"], digest)
+        self.assertNotEqual(other["journal_root"], route["journal_root"])
+
     def test_pr388_versioned_61_candidate_and_legacy_route_remain_separate(self):
         old_route = DeployFeature._rcc_route_config("rcc-inspect")
         new_route = DeployFeature._rcc_route_config("rcc-inspect-pr388")
