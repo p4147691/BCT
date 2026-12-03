@@ -435,6 +435,7 @@ class PersistentLoopCoordinator:
             instruction = intake.instruction(instruction)
         resumed = recovery.for_instruction(work, instruction.strip()) if recovery else None
         observed_instruction = instruction.strip()
+        wake_observation = None
         if resumed:
             from bct.solo_start_recovery import recovery_message
             observed_instruction = recovery_message(resumed["ticket"], resumed.get("message_version", 1))
@@ -450,7 +451,7 @@ class PersistentLoopCoordinator:
                                                      browser_feature=ops._features["browser"])
                 for attempt in range(4):
                     try:
-                        manager, source, turn_key = await asyncio.to_thread(
+                        manager, source, turn_key, wake_observation = await asyncio.to_thread(
                             intake.wake_turn, resumed, self.runtime.status_provider, service)
                         break
                     except LoopContractError as exc:
@@ -483,6 +484,8 @@ class PersistentLoopCoordinator:
             if not intake:
                 recovery.remember_trigger(resumed, manager, turn_key)
             trigger = {"operation_id": resumed["operation_id"], "turn_key": turn_key, "sha256": source_sha}
+            if wake_observation:
+                trigger["observation"] = wake_observation
             source, turn_key, source_sha = instruction.strip(), resumed["original_key"], resumed["original_sha"]
             payload.extend([resumed["operation_id"], turn_key, source_sha])
         if solo:
@@ -543,7 +546,8 @@ class PersistentLoopCoordinator:
         manager_key = manager["conversation_key"]
         suffix = entry_run_suffix(work_id, manager_key,
                                   trigger["turn_key"] if trigger else turn_key,
-                                  trigger["sha256"] if trigger else _rcc_submitted_text_sha256(source))
+                                  trigger.get("observation", {}).get("user_sha256", trigger["sha256"])
+                                  if trigger else _rcc_submitted_text_sha256(source))
         loop_id, task_id, project_id = (f"loop-{kind}-{suffix}" for kind in ("run", "task", "project"))
         turns = LoopTurns(self.runtime.bct.store)
         saved = await asyncio.to_thread(self.commands.status, loop_id=loop_id)

@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "6ee8bb55cee007ae15feff57cf9df6f85c6265d9ad90a52993b12ab923211fc1",
+  "source_fingerprint": "0e42a578e6d1f1db397dc801a6da25c65f628930600c76901a0985f18bb885e0",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
     "docs/component-library.v1.json": "7816ac7c378f877891b73fd5e2e953d69729283db6de3d28ca3dfcd93025240b",
@@ -67,7 +67,7 @@
     "src/bct/monitor_runtime.py": "c0aa0f7a886e34fb01f5ff59ac81a2784def0923e4c062fe8b4a843a87c288c1",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "19017a476d91ea509d112eaca144c6685ef42b0cbd070684125b181353e2e709",
+    "src/bct/persistent_loop_runtime.py": "509c1444ca016cbe7819891ecde1bf0bc0168836d177b9beb341025d7a751414",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -80,9 +80,9 @@
     "src/bct/recipes/recovery.py": "652250acc02ff53b22fe417c798dfd9f412c3b701878204815486843059a58ff",
     "src/bct/recipes/runtime.py": "c9cd3a2ce51b2acdc7539fb44c6488b1d9ccaac6d2953755965c0ecf90c00667",
     "src/bct/recipes/state.py": "2055bfc5d1b1428f3ce2554ae05ddbd86eed97f5a9d2ca2d618502e71f516b0e",
-    "src/bct/runtime_server.py": "238972d77b6cd7dd9f6ce47135bbb6cddd5369fc4a16b9a2cc468d82fbf00a77",
+    "src/bct/runtime_server.py": "3c04fa7dc58f9157834053eb26eaf4a43f22896652b728f5aa802a2e026ba4c5",
     "src/bct/send_delayed_message.py": "594bac70aa2e9fe8ab041f9e387052837d41a2bee1444306639c3a66cd4ef688",
-    "src/bct/solo_start_intake.py": "965bde888d356d6eacc1fdc567001ca06314762cf220d3c7f61db52c37f98fb3",
+    "src/bct/solo_start_intake.py": "8d3df8ffffa9b410c67cef8c9e52864035dfbba09b57480ba85361d16b3c8e27",
     "src/bct/solo_start_recovery.py": "0ad32bc898e41cb6e35ff1d9ef17b573879b2991dda662f2f536df86ec18f5c1",
     "src/bct/status_queries.py": "93235fa453eeb016b36df8f5ed8630740b987831dc7572c02b448b7910526a69",
     "src/bct/task_message.py": "c2dec08eb945f546ac548b8ce7d8da1ef39bdd774cd0ade25e046a53c58014ad",

@@ -582,6 +582,20 @@ def main() -> int:
                 }
             recovery_stop.wait(2.0)
 
+    def solo_intake_loop() -> None:
+        service = SendDelayedMessageService(store=bct.store, browser_feature=bct.operations._features["browser"],
+                                            operations=bct.operations)
+        def enabled():
+            return not recovery_stop.is_set() and not (runtime_root / "BCT_MAINTENANCE.PAUSE").is_file()
+
+        while not recovery_stop.wait(2.0):
+            if not enabled():
+                continue
+            try:
+                bct.solo_start_intake.poll(status_snapshot, service, bct.operations, enabled=enabled)
+            except Exception as exc:
+                state["solo_start_observer_error"] = type(exc).__name__
+
     def loop_recipe_recovery_loop() -> None:
         """Bounded self-dispatch and recovery, with fresh RCC identity proof.
 
@@ -696,7 +710,6 @@ def main() -> int:
                     report_outcomes = result_dispatcher.run_once(snapshot=snapshot, limit=4)
                     previous_snapshot = snapshot
                 public_events = public_loop.run_once(limit=4)
-                bct.solo_start_intake.poll(status_snapshot, public_loop.service, bct.operations)
                 state["loop_recipe_recovery"] = {
                     "enabled": True, "mode": "EXACT_SELF_AND_SUCCESSOR_RECOVERY",
                     "runs": int(state["loop_recipe_recovery"].get("runs", 0)) + 1,
@@ -1070,6 +1083,8 @@ def main() -> int:
         name="bct-loop-recovery-observer", daemon=True,
     )
     loop_recovery_thread.start()
+    solo_intake_thread = threading.Thread(target=solo_intake_loop, name="bct-solo-start-observer", daemon=True)
+    solo_intake_thread.start()
     chat_stream_watch_thread = threading.Thread(
         target=chat_stream_rcc_watch_loop,
         name="bct-chat-stream-rcc-watch", daemon=True,
@@ -1119,6 +1134,7 @@ def main() -> int:
             bottleneck_thread.join(timeout=3.0)
         delivery_continuation_thread.join(timeout=3.0)
         loop_recovery_thread.join(timeout=3.0)
+        solo_intake_thread.join(timeout=3.0)
         chat_stream_watch_thread.join(timeout=3.0)
         try:
             bct.cdp_connections.close()

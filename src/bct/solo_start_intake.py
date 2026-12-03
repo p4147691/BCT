@@ -121,7 +121,7 @@ class SoloStartIntake:
                         reply.get("observedAt") if type(reply.get("observedAt")) is int else None,
                         row["work_id"], row["epoch"]))
 
-    def _observe(self, row, snapshot, service, operations):
+    def _observe(self, row, snapshot, service, operations, enabled):
         work = self.store.get_work(row["work_id"])
         if (work.owner_principal_id, work.assignment_epoch, self.app_id) != (row["owner"], row["epoch"], row["app_id"]):
             return self._update(row, "HELD", "SOLO_START_WORK_OR_APP_CHANGED")
@@ -142,6 +142,8 @@ class SoloStartIntake:
         last = None
         reason = "SOLO_START_ORIGINAL_PENDING"
         for key in sorted(keys):
+            if not enabled():
+                return
             try:
                 target = LoopSelfDispatcher.source_observation_attachment(view, key)
                 reply = self._read(service, target)
@@ -170,17 +172,19 @@ class SoloStartIntake:
         second = self._original(confirm, target, row)
         if not second:
             return self._update(row, "WAITING", "SOLO_START_TERMINAL_CHANGED", confirm)
+        if not enabled():
+            return
         result = self.recovery.dispatch(work, target, row["original_sha"], first["soloSubmission"]["submittedAt"],
                                         first, second, operations)
         self._update(row, "RESERVED", result["status"], second)
 
-    def poll(self, snapshot, service, operations):
+    def poll(self, snapshot, service, operations, *, enabled=lambda: True):
         with self.store._readonly() as db:
             rows = db.execute("""SELECT * FROM solo_start_intakes WHERE state='WAITING' AND next_read<=?
                                   ORDER BY next_read LIMIT 2""", (_now(),)).fetchall()
         for row in rows:
             try:
-                self._observe(row, snapshot, service, operations)
+                self._observe(row, snapshot, service, operations, enabled)
             except (LoopContractError, LoopStateError) as exc:
                 code = str(exc)
                 self._update(row, "WAITING", code if re.fullmatch(r"[A-Z0-9_]{1,80}", code) else "SOLO_START_PROOF_PENDING")
@@ -207,4 +211,6 @@ class SoloStartIntake:
                 and reply.get("completedLatestUserTurnKey") == ""):
             raise LoopContractError("SOLO_START_WAKE_TURN_PENDING")
         self.recovery.remember_trigger(row, target, key, rendered)
-        return target, message, key
+        proof = {"request_id": reply["requestId"], "observed_at": observed,
+                 "user_turn_key": key, "user_sha256": rendered, "user_text_count": 1}
+        return target, message, key, proof
