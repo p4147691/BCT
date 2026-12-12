@@ -482,6 +482,47 @@ def _exact_bootstrap_terminal_success(
     )
 
 
+def _exact_created_tab_submission(result, operation_id, values):
+    """Submission proof is not a final assistant response or Loop completion."""
+    extra = values["extra"]
+    try:
+        fingerprint = json.loads(str(result.get("fingerprint") or ""))
+    except (ValueError, TypeError):
+        return False
+    text_sha = hashlib.sha256(values["text"].encode("utf-8")).hexdigest()
+    expected = [extra.get("createOperationId"), values["instance_id"], extra.get("sessionId"),
+                extra.get("tabId"), extra.get("windowId"), values["text"]]
+    if (fingerprint != expected or result.get("requestId") != operation_id
+            or result.get("operationId") != operation_id or result.get("id") != operation_id
+            or result.get("command") != "send-to-created-tab"
+            or result.get("instanceId") != expected[1] or result.get("sessionId") != expected[2]
+            or result.get("tabId") != expected[3] or result.get("windowId") != expected[4]
+            or result.get("textSha256") != text_sha):
+        return False
+    if result.get("submissionOnly") is not (extra.get("submissionOnly") is True):
+        return False
+    if result.get("state") == "NOT_APPLIED":
+        return (result.get("ok") is False and result.get("effectState") == "NOT_APPLIED"
+                and result.get("ambiguous") is False and result.get("submitted") is False
+                and result.get("conversationKey") == "" and result.get("notAppliedProof") == {
+                    "stage": "BEFORE_ACTIVATION", "relayId": operation_id,
+                    "textSha256": text_sha, "reason": "RELAY_COMPOSER_NOT_EMPTY"}
+                and result.get("error") == "RELAY_COMPOSER_NOT_EMPTY")
+    proof = result.get("submissionProof")
+    key = result.get("conversationKey")
+    if not (result.get("ok") is True and result.get("state") in {"SUBMITTED", "RESULT_PERSISTED"}
+            and result.get("effectState") == "APPLIED_CONFIRMED" and result.get("ambiguous") is False
+            and result.get("submitted") is True and result.get("submissionOnly") is True
+            and isinstance(key, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", key)
+            and isinstance(proof, dict) and proof.get("userTextSha256") == text_sha
+            and isinstance(proof.get("userTurnKey"), str) and proof["userTurnKey"]):
+        return False
+    digest = hashlib.sha256(json.dumps([operation_id, *expected[1:5], key, text_sha,
+                                      proof["userTurnKey"]], ensure_ascii=False,
+                                     separators=(",", ":")).encode("utf-8")).hexdigest()
+    return proof.get("sha256") == digest
+
+
 def _exact_new_chat_terminal_success(
     result: dict[str, Any], *, operation_id: str, instance_id: str
 ) -> bool:
@@ -903,7 +944,7 @@ class BrowserFeature:
         The old RCC commands remain the transport; neither command is retried.
         """
         allowed = {"command", "instance_id", "timeout_s", "session_id",
-                   "tab_id", "window_id", "conversation_key", "create_operation_id", "text"}
+                   "tab_id", "window_id", "conversation_key", "create_operation_id", "text", "submission_only"}
         unknown = set(arguments) - allowed
         if unknown:
             raise PreconditionError("RCC_ARGUMENT_NOT_ALLOWED:" + ",".join(sorted(unknown)))
@@ -920,6 +961,8 @@ class BrowserFeature:
         key = str(arguments.get("conversation_key") or "").strip().lower()
         if create_id and key:
             raise PreconditionError("RCC_SEND_MESSAGE_IDENTITY_AMBIGUOUS")
+        if "submission_only" in arguments and not create_id:
+            raise PreconditionError("RCC_BOOTSTRAP_SUBMISSION_MODE_REQUIRES_CREATION")
         if create_id:
             if self.store is None:
                 raise PreconditionError("RCC_SEND_MESSAGE_CREATION_STORE_REQUIRED")
@@ -966,7 +1009,8 @@ class BrowserFeature:
             legacy.pop("create_operation_id", None)
         prepared = self.prepare(work=work, arguments=legacy)
         # Local pre-submit observation; never passed to RCC as a command.
-        prepared.preconditions["send_message_state_read_ms"] = state_read_ms
+        if prepared.arguments["extra"].get("submissionOnly") is not True:
+            prepared.preconditions["send_message_state_read_ms"] = state_read_ms
         return prepared
 
     def _prepare_delayed_cancel(self, *, work: Work, arguments: dict[str, Any]) -> FeatureRequest:
@@ -1113,6 +1157,10 @@ class BrowserFeature:
             if not relay_id or len(relay_id) > 80:
                 raise PreconditionError("RCC_RESULT_OPERATION_ID_REQUIRED")
             prepared["text"] = relay_id
+            if command == "reconcile-send-to-created-tab":
+                allowed.add("original_submission")
+                if "original_submission" in arguments and not isinstance(arguments["original_submission"], dict):
+                    raise PreconditionError("RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_INVALID")
             if command == "reconcile-send":
                 allowed.update({"original_to", "original_text", "original_timeout_s"})
                 original_to = arguments.get("original_to")
@@ -1618,7 +1666,7 @@ class BrowserFeature:
             })
         elif command == "send-to-created-tab":
             allowed.update({
-                "session_id", "tab_id", "window_id", "create_operation_id", "text",
+                "session_id", "tab_id", "window_id", "create_operation_id", "text", "submission_only",
             })
             session_id = str(arguments.get("session_id") or "").strip()
             create_id = str(arguments.get("create_operation_id") or "").strip()
@@ -1632,6 +1680,13 @@ class BrowserFeature:
                 "windowId": _positive_int(arguments.get("window_id"), "RCC_WINDOW_ID_INVALID"),
                 "createOperationId": create_id,
             })
+            if "submission_only" in arguments:
+                if type(arguments["submission_only"]) is not bool:
+                    raise PreconditionError("RCC_BOOTSTRAP_SUBMISSION_MODE_INVALID")
+                if arguments["submission_only"]:
+                    if timeout_s < 45:
+                        raise PreconditionError("RCC_BOOTSTRAP_SUBMISSION_TIMEOUT_TOO_SHORT")
+                    prepared["extra"]["submissionOnly"] = True
         elif command == "move-tab":
             allowed.update({
                 "session_id", "tab_id", "window_id", "target_window_id", "index",
@@ -2781,6 +2836,8 @@ class BrowserFeature:
                     # Older receivers must reject the operation before touching the editor.
                     host_command = "rcc_send_solo_app_wake"
                     extra["soloWakeOrigin"] = origin
+            if host_command == "send-to-created-tab" and extra.get("submissionOnly") is True:
+                extra["responseTimeoutMs"] = max(15000, int((float(values["timeout_s"]) - 20) * 1000))
             request_values = {
                 "instance_id": values["instance_id"], "request_id": request.operation_id,
                 "command": host_command, "to": values["to"], "text": values["text"],
@@ -3010,9 +3067,37 @@ class BrowserFeature:
                 output={"result": _sanitize(result)},
                 reconciled_operation_ids=(relay_id,),
             )
+        if values["command"] == "reconcile-send-to-created-tab" and request.preconditions.get("original_submission"):
+            relay_id = values["text"]
+            original = request.preconditions["original_submission"]
+            terminal = result.get("result")
+            pending = result.get("pendingStatus")
+            receipt = terminal if isinstance(terminal, dict) else (
+                pending.get("submissionReceipt") if isinstance(pending, dict) else None)
+            exact_wrapper = (result.get("ok") is True and result.get("relayId") == relay_id
+                and ((isinstance(terminal, dict) and result.get("found") is True
+                      and result.get("completed") is True and result.get("pending") is False)
+                     or (terminal is None and result.get("found") is False
+                         and result.get("completed") is False and result.get("pending") is True)))
+            if not (exact_wrapper and isinstance(receipt, dict)
+                    and _exact_created_tab_submission({**receipt, "requestId": relay_id}, relay_id, original)):
+                raise ConfirmedFailure("RCC_BOOTSTRAP_SUBMISSION_RECONCILIATION_UNPROVEN", release_claims=True)
+            rejected = receipt["state"] == "NOT_APPLIED"
+            return FeatureResult(Outcome.APPLIED, {
+                "command": values["command"], "reconciled_operation_id": relay_id,
+                "instance_id": values["instance_id"],
+                "reconciled_effect": "NOT_APPLIED" if rejected else "SUBMITTED",
+                "original_outcome_preserved": "UNKNOWN", "no_resend": True,
+                "conversation_key": receipt.get("conversationKey", ""),
+                **({"draft_preserved": True} if rejected else {
+                    "submission_proof_sha256": receipt["submissionProof"]["sha256"],
+                    "user_turn_key": receipt["submissionProof"]["userTurnKey"]}),
+            }, reconciled_operation_ids=(relay_id,))
         if values["command"] in _RECONCILE_COMMANDS:
             relay_id = values["text"]
             receipt = result.get("result") if isinstance(result.get("result"), dict) else {}
+            if receipt.get("submissionOnly") is True or receipt.get("submissionProof"):
+                raise ConfirmedFailure("RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_REQUIRED", release_claims=True)
             try:
                 fingerprint = json.loads(str(receipt.get("fingerprint") or ""))
             except (TypeError, ValueError, json.JSONDecodeError):
@@ -3081,6 +3166,28 @@ class BrowserFeature:
         effect_state = str(result.get("effectState") or "").upper()
         if values["command"] == "send" and effect_state:
             state = effect_state
+        if values["command"] == "send-to-created-tab":
+            explicit = extra.get("submissionOnly") is True
+            proven_rejection = state == "NOT_APPLIED" and _exact_created_tab_submission(result, request.operation_id, values)
+            if explicit or (state == "NOT_APPLIED" and result.get("error") == "RELAY_COMPOSER_NOT_EMPTY"):
+                if not _exact_created_tab_submission(result, request.operation_id, values):
+                    raise UnknownEffectError("RCC_BOOTSTRAP_SUBMISSION_PROOF_UNVERIFIED")
+                if proven_rejection:
+                    return FeatureResult(Outcome.NOT_APPLIED, {
+                        "command": values["command"], "host_state": state,
+                        "instance_id": values["instance_id"], "host_request_id": request.operation_id,
+                        "error": "RELAY_COMPOSER_NOT_EMPTY", "draft_preserved": True,
+                    }, output={"result": _sanitize(result)})
+                from bct.send_delayed_message import _rcc_submitted_text_sha256
+                return FeatureResult(Outcome.APPLIED, {
+                    "command": values["command"], "host_state": "SUBMITTED",
+                    "instance_id": values["instance_id"], "host_request_id": request.operation_id,
+                    "conversation_key": result["conversationKey"], "tab_id": extra["tabId"],
+                    "source_message_sha256": _rcc_submitted_text_sha256(values["text"]),
+                    "submission_proof_sha256": result["submissionProof"]["sha256"],
+                    "user_turn_key": result["submissionProof"]["userTurnKey"],
+                    "reply_pending": state != "RESULT_PERSISTED",
+                }, output={"result": _sanitize(result)})
         if values["command"] == "send-to-created-tab" and state == "SUBMIT_UNKNOWN":
             readback_started = time.monotonic()
             readback_attempts = 0

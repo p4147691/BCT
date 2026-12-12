@@ -1029,7 +1029,7 @@
         {"path": "src/bct/loop_evidence.py", "symbol": "file_pins / receipt_matches"},
         {"path": "src/bct/features/file_tests.py", "symbol": "observed_files / prepare_file_test / execute_file_test"}
       ],
-      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules.",
+      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules. Explicit created-tab submission-only RCC requests use a distinct exact user-turn proof before assistant completion; the Loop Watch remains the completion authority.",
       "effects": [
         "durable-loop-run-and-continuation",
         "missing-supervisor-bootstrap",
@@ -1050,6 +1050,61 @@
       ],
       "used_by": [
         "bct_loop_recipe"
+      ]
+    },
+    {
+      "id": "rcc.bootstrap_submission_evidence",
+      "kind": "module",
+      "maturity": "bounded",
+      "implementation": [
+        {
+          "path": "src/bct/features/rcc.py",
+          "symbol": "_exact_created_tab_submission / BrowserFeature"
+        },
+        {
+          "path": "src/bct/core/operations.py",
+          "symbol": "Operations original_submission request digest fence"
+        },
+        {
+          "path": "modules/rcc/extension/domain/atomic_chat_service.js",
+          "symbol": "sendToAtomicCreatedTab / publicCreatedTabBootstrapResult"
+        },
+        {
+          "path": "modules/rcc/extension/domain/new_chat_service.js",
+          "symbol": "collectNewChatResult / recoverPersistedNewChatResult"
+        },
+        {
+          "path": "modules/rcc/extension/content/simple_relay_executor.js",
+          "symbol": "executeNewChatBootstrap / readNewChatBootstrapStatus / sendPrompt"
+        },
+        {
+          "path": "modules/rcc/extension/domain/readonly_diagnostics.js",
+          "symbol": "result pending submissionReceipt projection"
+        }
+      ],
+      "contract": "Opt-in created-tab submission-only operation confirms the exact rendered user turn and request hash with a durable submission proof independent of assistant response completion. An occupied composer is not cleared; a verified pre-activation no-effect receipt is required for NOT_APPLIED. Exact original request digest plus read-only result lookup resolves only the corresponding unknown claim without changing the original receipt or resending. Legacy terminal-result callers retain the default behavior.",
+      "effects": [
+        "one-exact-first-submit",
+        "durable-submission-proof",
+        "read-only-reconciliation",
+        "no-resend"
+      ],
+      "safety": [
+        "exact-creation-and-route",
+        "pre-activation-intent",
+        "foreign-draft-preserved",
+        "monotonic-receipts",
+        "original-request-digest",
+        "watch-remains-completion-authority"
+      ],
+      "tests": [
+        "tests/test_rcc_integration.py",
+        "modules/rcc/extension/test_atomic_chat_service_v1.js",
+        "modules/rcc/extension/test_solo_bootstrap_submission_proof_v1.js"
+      ],
+      "used_by": [
+        "bct_browser",
+        "bct.loop_recipe"
       ]
     },
     {

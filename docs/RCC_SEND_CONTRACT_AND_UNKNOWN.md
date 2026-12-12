@@ -24,3 +24,30 @@
 - `test_issue57_bootstrap_identity.js`: 지연 사용자 턴/플레이스홀더 허용, 다른 턴·중복 후보 금지.
 - `tests/test_mcp_integration.py`: MCP live 도구 설명과 `bct_status`/`bct_capabilities`의 계약 일치.
 - 운영 Chrome/RCC/LIVE를 바꾸기 전 격리 회귀, PR CI, 정식 배포 및 물리 E2E를 별도로 완료한다.
+
+## 단독 Loop를 위한 첫 제출 확인 전용 모드
+
+생성 영수증으로 검증한 새 탭에 보내는 경우, 일반적인 최종 답변 수집과
+단독 Loop의 최초 제출 확인은 서로 다른 계약이다. Loop 또는 별도의
+Watch가 최종 답변을 담당한다면 공개 send-message 명령(생성 영수증 경로)이나
+rcc_send_message_to_created_tab의 arguments에 submission_only=true,
+timeout_s=60(최소 45초)을 명시한다. 기존 호출의 기본 동작은 바뀌지 않는다.
+
+이 모드는 AI 답변이 끝날 때까지 기다리지 않는다. 클릭 전에 탭과 원문,
+실행 의도를 고정하고, 이후 정확한 UUID와 실제 사용자 턴 키 및 원문 SHA-256이
+일치할 때만 SUBMITTED 영수증을 저장한다. 이 영수증의 APPLIED는 메시지 제출에
+대한 것이며 최종 응답이나 Loop 완료의 증거가 아니다. 별도 Watch가 최종
+응답을 확인하고 완료 결정을 처리한다.
+
+입력창에 기존 글이 있으면 내용을 자동으로 지우거나 덮어쓰지 않는다.
+활성화 전 기록과 동일 원문 해시로 RELAY_COMPOSER_NOT_EMPTY가 증명된 경우만
+NOT_APPLIED로 분류한다. 클릭을 시도했거나 증거가 누락되면 UNKNOWN을 유지한다.
+
+전송 응답이 유실되면 같은 Operation을 재전송하지 않는다. 공개
+bct_reconcile_created_chat_message_send(호환 이름 reconcile-send-to-created-tab)에
+원래 relay_id, instance_id, original_submission 객체를 제공한다. 객체에는
+원래의 session_id, tab_id, window_id, create_operation_id, text, timeout_s
+여섯 항목이 정확히 포함되어야 한다. Core는 원본 요청 digest를 읽기 전에
+검증한다. 저장된 제출/미실행 증거와 원본 대상 및 원문이 모두 일치할 때만
+해당 원본 Claim을 해제하며 원본 UNKNOWN 영수증은 변경하지 않는다.
+기존 legacy 영수증 복구 경로는 별도로 유지한다.

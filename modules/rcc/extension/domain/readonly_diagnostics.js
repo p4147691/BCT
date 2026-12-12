@@ -457,7 +457,8 @@ async function handleNativeCommand(message) {
           const newChatPendingStatus = completed ? null
 
 
-            : publicPendingNewChatStatus(newChatReceipt);
+            : publicPendingNewChatStatus(newChatReceipt?.submissionOnly === true
+                ? (await readNewChatReceipts())[relayId] : newChatReceipt);
 
 
           const pending = completed ? null : newChatPendingStatus ||

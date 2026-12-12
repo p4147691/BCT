@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "906fa3b801e16603532ffadafed8db76d60f9c706bcfcf33e82a37dfbe06c595",
+  "source_fingerprint": "2a7a5a10fcff54c074c033c0efa565b3b143ee28997a1dad1fcb74cc471ed4e5",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "3b088e25842b7ee07eb51245bb7c4a55b3aedfa0ecb81adb8fa1348b90211cce",
+    "docs/component-library.v1.json": "1b9338a6327d120555b4c3e598a3ad1c494ffd842b3b53f91c4c6c9377b3dfab",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -19,8 +19,11 @@
     "modules/monitor/extension/monitor-window-hwnd-contract.js": "81b0050ba0231328ad3514b35e1d085e18afcf7315bf4674d3e5604a61b34e6e",
     "modules/rcc/extension/content/conversation_dom.js": "0df615377423f5278f3e11017bba5c64c88e762cc774cd14845fe1a5e8a1da5e",
     "modules/rcc/extension/content/conversation_rename.js": "94199637687e133deb537d5011c260327b5a4cb06eaaffd673c1221f4a1c1027",
-    "modules/rcc/extension/content/simple_relay_executor.js": "48900773a53f80c3684ca4c57ac64d80e84dff2f44edb0c331f42fc19f3df738",
+    "modules/rcc/extension/content/simple_relay_executor.js": "f6a0855ec64503c45c35ed67dc1b85b27729222e5a06a415d8d9a78edbe7d2dc",
+    "modules/rcc/extension/domain/atomic_chat_service.js": "d11fe9b20e3ea3f992dab20b5c0ea57d1377e3fc161561f51acb6e2c610e5cfc",
     "modules/rcc/extension/domain/conversation_rename_service.js": "a1462e7a55ce0922a5a56943b5d2c3b99710c5c0e941483550869254a8ecdaa5",
+    "modules/rcc/extension/domain/new_chat_service.js": "cbc38e61c2742543804e13f717a0e464cc5ea24a231fa2a66f33e5433ad7616c",
+    "modules/rcc/extension/domain/readonly_diagnostics.js": "b687ce412d6365488b4b37ced4cf18029132d5b68ccbbada17958b0c63df0085",
     "scripts/build_maintenance_bundle.py": "96e9ef41304a11866cb91db0f5b8a35b522d523ef50ffd3328262747601ae059",
     "src/bct/chain_direction.py": "7e67f9363912288da1dd0d2777a6a5193c708d9a7579fa6d8e1693bb018be68f",
     "src/bct/chain_entry_policy.py": "2f8b585702ed615deb83598fbb5755cb62315ad9e9454fe2caa2c8fdd28d7ecf",
@@ -35,6 +38,7 @@
     "src/bct/continuation_primitives.py": "4ff4fc92c329a1c0515c1b5a174ba3550fe47e67693d3237cdf8491b9aa0505a",
     "src/bct/conversation_network.py": "e4f73151221236661c76f72cd66a9036a6cae556ff17e0a38857589a2aa42295",
     "src/bct/core/chat_stream_rcc_watch.py": "0db47e0b0991d5b5e406f3c60c60c2a5874fc2f5409b31dc0582313d624b6324",
+    "src/bct/core/operations.py": "c764f0981fa912a14d7c8a91c533704fe9fdf0aec6bd6b75e57ddf662c90a649",
     "src/bct/core/store.py": "2b65f36e3a36dbd6c8cbd4edb8805a5e63070c7c9801beb962377678e8dacbce",
     "src/bct/delivery_continuation_recovery.py": "2da105389388c6e1e3e405b178dc3ce85ff50fd874edfd322619d7e1f4aff4cb",
     "src/bct/discovery_views.py": "ede14516f937e85a0630aa2e6e4d21ee454a21bb5d808aee2ede5de44597f2ec",
@@ -45,7 +49,7 @@
     "src/bct/features/file_tests.py": "dfe5eb8ad2393dd9c27dbb8a3e18e2192051853202fe8ed6a75058973084ec8d",
     "src/bct/features/files.py": "bf0b58e5e87e96526fa5877093ea0b54df80b3a42a3aab1032b8c4204442a41b",
     "src/bct/features/owned_extension_action.py": "6c164bfb0cacf132940f16c15dfc9f653937b48a91d5e3e3ba648ad07e4bfa15",
-    "src/bct/features/rcc.py": "7ac1f0befedf62019da08ef2c558377e9cccced1c552692f029f366ba0743074",
+    "src/bct/features/rcc.py": "e045db7f0b3be38ee5cc3490e28e3f32ab266b61e16a336efb4fca715581dc22",
     "src/bct/features/snapshot.py": "a69bd0e41fa46a351573060898de1e97e3e7c8b2af121eb4a170814556a80346",
     "src/bct/features/tests.py": "93dade8aa3d7a1db0e650987ad2467a5dfcbc5c1fdac941bea9c2cf94570cf1c",
     "src/bct/loop_evidence.py": "df24fa1c2689b6f10df3bb53c9d17d17ce88a161d18d204b592ccbfe21dc95a6",
@@ -1545,7 +1549,7 @@
             "symbol": "observed_files / prepare_file_test / execute_file_test"
           }
         ],
-        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules.",
+        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules. Explicit created-tab submission-only RCC requests use a distinct exact user-turn proof before assistant completion; the Loop Watch remains the completion authority.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",
@@ -1566,6 +1570,61 @@
         ],
         "used_by": [
           "bct_loop_recipe"
+        ]
+      },
+      {
+        "id": "rcc.bootstrap_submission_evidence",
+        "kind": "module",
+        "maturity": "bounded",
+        "implementation": [
+          {
+            "path": "src/bct/features/rcc.py",
+            "symbol": "_exact_created_tab_submission / BrowserFeature"
+          },
+          {
+            "path": "src/bct/core/operations.py",
+            "symbol": "Operations original_submission request digest fence"
+          },
+          {
+            "path": "modules/rcc/extension/domain/atomic_chat_service.js",
+            "symbol": "sendToAtomicCreatedTab / publicCreatedTabBootstrapResult"
+          },
+          {
+            "path": "modules/rcc/extension/domain/new_chat_service.js",
+            "symbol": "collectNewChatResult / recoverPersistedNewChatResult"
+          },
+          {
+            "path": "modules/rcc/extension/content/simple_relay_executor.js",
+            "symbol": "executeNewChatBootstrap / readNewChatBootstrapStatus / sendPrompt"
+          },
+          {
+            "path": "modules/rcc/extension/domain/readonly_diagnostics.js",
+            "symbol": "result pending submissionReceipt projection"
+          }
+        ],
+        "contract": "Opt-in created-tab submission-only operation confirms the exact rendered user turn and request hash with a durable submission proof independent of assistant response completion. An occupied composer is not cleared; a verified pre-activation no-effect receipt is required for NOT_APPLIED. Exact original request digest plus read-only result lookup resolves only the corresponding unknown claim without changing the original receipt or resending. Legacy terminal-result callers retain the default behavior.",
+        "effects": [
+          "one-exact-first-submit",
+          "durable-submission-proof",
+          "read-only-reconciliation",
+          "no-resend"
+        ],
+        "safety": [
+          "exact-creation-and-route",
+          "pre-activation-intent",
+          "foreign-draft-preserved",
+          "monotonic-receipts",
+          "original-request-digest",
+          "watch-remains-completion-authority"
+        ],
+        "tests": [
+          "tests/test_rcc_integration.py",
+          "modules/rcc/extension/test_atomic_chat_service_v1.js",
+          "modules/rcc/extension/test_solo_bootstrap_submission_proof_v1.js"
+        ],
+        "used_by": [
+          "bct_browser",
+          "bct.loop_recipe"
         ]
       },
       {

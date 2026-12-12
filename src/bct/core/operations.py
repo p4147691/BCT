@@ -194,6 +194,7 @@ class OperationCoordinator:
                     and str(original.error or "") in {
                         "RCC_HOST_OUTCOME_UNVERIFIED:SUBMIT_UNKNOWN",
                         "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH",
+                        "RCC_BOOTSTRAP_SUBMISSION_PROOF_UNVERIFIED",
                     })
                 or (rcc_command in {"result-of-create-and-send", "reconcile-create-and-send"}
                  and (original.evidence.get("command") == "create-and-send"
@@ -234,6 +235,7 @@ class OperationCoordinator:
                 or str(original.error or "") not in {
                     "RCC_HOST_OUTCOME_UNVERIFIED:SUBMIT_UNKNOWN",
                     "RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH",
+                    "RCC_BOOTSTRAP_SUBMISSION_PROOF_UNVERIFIED",
                 }
             ):
                 raise PreconditionError("RCC_RECONCILE_ORIGINAL_UNKNOWN_REQUIRED")
@@ -266,6 +268,28 @@ class OperationCoordinator:
                 "work_id": work_id,
                 "principal_id": principal.principal_id,
             })
+        if capability == "browser" and rcc_command == "reconcile-send-to-created-tab":
+            original_submission = arguments.get("original_submission")
+            if original_submission is not None:
+                required = {"session_id", "tab_id", "window_id", "create_operation_id", "text", "timeout_s"}
+                if not isinstance(original_submission, dict) or set(original_submission) != required:
+                    raise PreconditionError("RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_INVALID")
+                original_request = feature.prepare(work=work, arguments={
+                    "command": "send-to-created-tab", "instance_id": arguments["instance_id"],
+                    "submission_only": True, **original_submission,
+                })
+                original_digest = hashlib.sha256(json.dumps({
+                    "work_id": work_id, "capability": capability, "target": original_request.target,
+                    "arguments": original_request.arguments, "preconditions": original_request.preconditions,
+                }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+                if self.store.get_operation_request_digest_for(
+                    operation_id=arguments["relay_id"], work_id=work_id,
+                    principal_id=principal.principal_id) != original_digest:
+                    raise PreconditionError("RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_DIGEST_MISMATCH")
+                request = replace(request, preconditions={
+                    **request.preconditions, "original_submission": original_request.arguments})
+            elif original.error == "RCC_BOOTSTRAP_SUBMISSION_PROOF_UNVERIFIED":
+                raise PreconditionError("RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_REQUIRED")
         if capability == "browser" and rcc_command in {
             "reclassify-rename-claim", "quarantine-legacy-rename-claim",
         }:

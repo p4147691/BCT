@@ -105,11 +105,23 @@ async function createAtomicChatWindow(message) {
 
 function publicCreatedTabBootstrapResult(receipt, replayed = false) {
   const complete = receipt?.state === 'RESULT_PERSISTED';
+  const submitted = receipt?.submissionOnly === true
+    && ['SUBMITTED', 'RESULT_PERSISTED'].includes(receipt?.state)
+    && !!receipt?.submissionProof;
+  const rejected = receipt?.state === 'NOT_APPLIED' && !!receipt?.notAppliedProof;
   return {
     ...publicNewChatResult(receipt, replayed),
+    ok: complete || submitted,
+    effectState: complete || submitted ? 'APPLIED_CONFIRMED'
+      : receipt?.state === 'NOT_APPLIED' ? 'NOT_APPLIED' : 'UNKNOWN',
+    submitted,
+    error: complete || submitted ? '' : String(receipt?.error || receipt?.state || 'UNKNOWN'),
+    submissionOnly: receipt?.submissionOnly === true,
+    submissionProof: receipt?.submissionProof || null,
+    notAppliedProof: receipt?.notAppliedProof || null,
     id: String(receipt?.operationId || ''),
     command: 'send-to-created-tab',
-    ambiguous: !complete,
+    ambiguous: !(complete || submitted || rejected),
     fingerprint: String(receipt?.fingerprint || ''),
   };
 }
@@ -121,6 +133,9 @@ async function sendToAtomicCreatedTab(message) {
   const tabId = atomicPositiveId(message.tabId, 'ATOMIC_CHAT_TAB_ID_INVALID');
   const windowId = atomicPositiveId(message.windowId, 'ATOMIC_CHAT_WINDOW_ID_INVALID');
   const text = newChatText(message.text);
+  const submissionOnly = message.submissionOnly === true;
+  if (message.submissionOnly !== undefined && typeof message.submissionOnly !== 'boolean')
+    throw new Error('ATOMIC_CHAT_SUBMISSION_MODE_INVALID');
   const timeoutMs = Math.max(15000, Math.min(360000, Number(message.responseTimeoutMs || 300000)));
   const fingerprint = JSON.stringify([
     createOperationId, endpoint.instanceId, endpoint.sessionId, tabId, windowId, text,
@@ -128,15 +143,17 @@ async function sendToAtomicCreatedTab(message) {
   const receipts = await readNewChatReceipts();
   const existing = receipts[operationId] || null;
   if (existing) {
-    if (existing.command !== 'send-to-created-tab' || existing.fingerprint !== fingerprint) {
+    if (existing.command !== 'send-to-created-tab' || existing.fingerprint !== fingerprint
+        || (existing.submissionOnly === true) !== submissionOnly) {
       throw new Error('ATOMIC_CHAT_OPERATION_ID_REUSE_MISMATCH');
     }
     if (existing.state === 'RESULT_PERSISTED' || existing.state === 'NOT_APPLIED'
-        || existing.state === 'SUBMIT_UNKNOWN') {
+        || existing.state === 'SUBMIT_UNKNOWN'
+        || (submissionOnly && existing.state === 'SUBMITTED' && existing.submissionProof)) {
       return publicCreatedTabBootstrapResult(existing, true);
     }
     return publicCreatedTabBootstrapResult(
-      await collectNewChatResult(existing, Date.now() + timeoutMs), true,
+      await collectNewChatResult(existing, Date.now() + timeoutMs, { stopAtSubmission: submissionOnly }), true,
     );
   }
   const creation = receipts[createOperationId] || null;
@@ -151,7 +168,7 @@ async function sendToAtomicCreatedTab(message) {
     throw new Error('ATOMIC_CHAT_CREATED_TAB_ALREADY_BOUND');
   }
   let receipt = await writeNewChatReceipt(operationId, {
-    command: 'send-to-created-tab', fingerprint, createOperationId,
+    command: 'send-to-created-tab', fingerprint, createOperationId, submissionOnly,
     state: 'SUBMIT_INTENT', instanceId: endpoint.instanceId, sessionId: endpoint.sessionId,
     tabId, windowId, textSha256: await relaySha256(text),
     stageTiming: { beganAt: Date.now(), submitAttemptedAt: Date.now() },
@@ -159,12 +176,14 @@ async function sendToAtomicCreatedTab(message) {
   try {
     const execution = await browserGateway.sendWithReceiver(tabId, {
       type: 'relay:newChatExecute', relayId: operationId, text, textSha256: receipt.textSha256,
+      ...(submissionOnly ? { submissionOnly: true } : {}),
     });
     if (execution?.effectState === 'NOT_APPLIED' && execution?.submitted === false) {
       receipt = await writeNewChatReceipt(operationId, {
         ...receipt, state: 'NOT_APPLIED', error: String(execution.error || 'NEW_CHAT_SURFACE_NOT_APPLIED'),
         surfaceKind: String(execution.surfaceKind || ''),
         surfaceEvidence: execution.surfaceEvidence || null,
+        notAppliedProof: execution.notAppliedProof || null,
       });
       return publicCreatedTabBootstrapResult(receipt);
     }
@@ -172,7 +191,7 @@ async function sendToAtomicCreatedTab(message) {
     // Navigation after submission is expected.  Reconcile only this receipt.
   }
   return publicCreatedTabBootstrapResult(
-    await collectNewChatResult(receipt, Date.now() + timeoutMs),
+    await collectNewChatResult(receipt, Date.now() + timeoutMs, { stopAtSubmission: submissionOnly }),
   );
 }
 

@@ -15,6 +15,17 @@ async function readNewChatReceipts() {
 async function writeNewChatReceipt(operationId, value) {
   return withNewChatReceiptMutation(async () => {
     const receipts = await readNewChatReceipts();
+    const previous = receipts[operationId];
+    // A concurrent read-only recovery must not downgrade a proven opt-in
+    // receipt or substitute its immutable request identity.
+    if (previous?.submissionOnly === true) {
+      if (previous.fingerprint !== value.fingerprint || value.submissionOnly !== true)
+        throw new Error('NEW_CHAT_RECEIPT_IDENTITY_CHANGED');
+      if (['RESULT_PERSISTED', 'NOT_APPLIED'].includes(previous.state)) return previous;
+      if (previous.submissionProof && (
+          !value.submissionProof || JSON.stringify(value.submissionProof) !== JSON.stringify(previous.submissionProof)))
+        return previous;
+    }
     receipts[operationId] = { ...value, operationId, updatedAt: Date.now() };
     const retained = Object.entries(receipts)
       .sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
@@ -52,7 +63,9 @@ function publicNewChatResult(receipt, replayed = false) {
 
 function publicPersistedNewChatResult(state, operationId) {
   const receipt = state?.newChatReceipts?.[operationId] || null;
-  if (!receipt || receipt.state !== 'RESULT_PERSISTED') return null;
+  if (!receipt || (receipt.state !== 'RESULT_PERSISTED'
+      && !(receipt.command === 'send-to-created-tab' && receipt.submissionOnly === true
+           && receipt.state === 'NOT_APPLIED' && receipt.notAppliedProof))) return null;
   if (receipt.command === 'send-to-created-tab'
       && typeof publicCreatedTabBootstrapResult === 'function') {
     return publicCreatedTabBootstrapResult(receipt, true);
@@ -74,6 +87,9 @@ function publicPendingNewChatStatus(receipt) {
     textSha256: String(receipt.textSha256 || ''),
     stageTiming: receipt.stageTiming || null,
     error: String(receipt.error || ''),
+    ...(receipt.command === 'send-to-created-tab' && receipt.submissionOnly === true
+       && receipt.state === 'SUBMITTED' && receipt.submissionProof
+       ? { submissionReceipt: publicCreatedTabBootstrapResult(receipt, true) } : {}),
   };
 }
 
@@ -124,7 +140,9 @@ async function recoverPersistedNewChatResult(state, operationId) {
       || !/^[a-f0-9]{64}$/.test(String(receipt.textSha256 || ''))) return null;
   const recovered = await collectNewChatResult(receipt, Date.now() + 1000);
   return recovered?.state === 'RESULT_PERSISTED'
-    ? publicNewChatResult(recovered, true) : null;
+    ? (recovered.command === 'send-to-created-tab' && typeof publicCreatedTabBootstrapResult === 'function'
+       ? publicCreatedTabBootstrapResult(recovered, true) : publicNewChatResult(recovered, true))
+    : null;
 }
 
 function newChatOperationId(value) {
@@ -150,7 +168,7 @@ async function newChatLiveTab(receipt) {
   return tab;
 }
 
-async function collectNewChatResult(receipt, deadline) {
+async function collectNewChatResult(receipt, deadline, { stopAtSubmission = false } = {}) {
   let lastError = '';
   while (Date.now() < deadline) {
     let tab;
@@ -170,6 +188,30 @@ async function collectNewChatResult(receipt, deadline) {
         });
         if (status?.ok === true && status?.submitted === true
             && String(status.conversationKey || '') === conversationKey) {
+          // An early ACK is opt-in and needs the exact rendered user-turn hash
+          // and key from the receiver. The terminal legacy path stays unchanged.
+          if (receipt.submissionOnly === true && !receipt.submissionProof) {
+            if (status.userTextSha256 !== receipt.textSha256 || !String(status.userTurnKey || '')) {
+              lastError = 'NEW_CHAT_SUBMISSION_PROOF_MISSING';
+              await new Promise(resolve => setTimeout(resolve, 200));
+              continue;
+            }
+            const proof = {
+              userTurnKey: status.userTurnKey,
+              userTextSha256: status.userTextSha256,
+              sha256: await relaySha256(JSON.stringify([
+                receipt.operationId, receipt.instanceId, receipt.sessionId,
+                receipt.tabId, receipt.windowId, conversationKey,
+                receipt.textSha256, status.userTurnKey,
+              ])),
+            };
+            receipt = await writeNewChatReceipt(receipt.operationId, {
+              ...receipt, state: 'SUBMITTED', conversationKey,
+              submissionProof: proof, error: '',
+              stageTiming: { ...(receipt.stageTiming || {}), conversationCapturedAt: Date.now() },
+            });
+          }
+          if (stopAtSubmission && receipt.submissionProof) return receipt;
           const submitted = receipt.state === 'SUBMITTED' ? receipt : await writeNewChatReceipt(
             receipt.operationId,
             { ...receipt, state: 'SUBMITTED', conversationKey,

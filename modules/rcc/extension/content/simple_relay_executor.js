@@ -964,6 +964,13 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
   if (isGenerating()) throw new Error('RELAY_TARGET_GENERATING');
 
   if (editorDraftText(editor)) throw new Error('RELAY_COMPOSER_NOT_EMPTY');
+  if (tracking?.bootstrapCreatedTab === true) {
+    if (currentConversationKey() || getMessageUnits('user').length || getConversationTurns().length)
+      throw new Error('NEW_CHAT_BOOTSTRAP_TAB_NOT_BLANK');
+    const active = loadRelayExecution();
+    if (active?.relayId !== tracking.relayId || active.phase !== 'submit-intent')
+      throw new Error('NEW_CHAT_BOOTSTRAP_INTENT_CHANGED');
+  }
 
 
   const beforeCount = getAssistantNodes().length;
@@ -985,7 +992,22 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
   try {
     await submitEditor(editor, {
       expectedText: selectedAppDraft?.decoratedText ?? text,
-      verifyAtClick: selectedAppDraft?.gate,
+      verifyAtClick: () => {
+        selectedAppDraft?.gate();
+        // Write the activation intent BEFORE click; a thrown click or page
+        // navigation must never be mistaken for a proven pre-submit failure.
+        if (isNewChatBootstrap && tracking?.relayId) {
+          const active = loadRelayExecution();
+          if (active?.relayId !== tracking.relayId || active.phase !== 'submit-intent')
+            throw new Error('NEW_CHAT_BOOTSTRAP_INTENT_CHANGED');
+          if (currentConversationKey() || getMessageUnits('user').length || getConversationTurns().length)
+            throw new Error('NEW_CHAT_BOOTSTRAP_TAB_NOT_BLANK');
+          saveRelayExecution({ ...active, phase: 'submit-activated', submittedAt: Date.now() });
+          const saved = loadRelayExecution();
+          if (saved?.relayId !== tracking.relayId || saved.phase !== 'submit-activated')
+            throw new Error('NEW_CHAT_BOOTSTRAP_ACTIVATION_INTENT_UNVERIFIED');
+        }
+      },
       // On ChatGPT's blank route a synthetic Enter can become a URL query
       // instead of an actual user turn. New-chat bootstrap therefore accepts
       // only the verified send button; existing-conversation relay keeps its
@@ -1358,6 +1380,7 @@ async function executeNewChatBootstrap(message) {
     beforeTurnKeys: [],
     routeTurnKey: '',
     bootstrapCreatedTab: true,
+    ...(message.submissionOnly === true ? { submissionOnly: true } : {}),
     phase: 'submit-intent',
   };
   saveRelayExecution(record);
@@ -1372,11 +1395,16 @@ async function executeNewChatBootstrap(message) {
       beforeAssistantCount: Number(submission?.beforeCount || 0) };
   } catch (error) {
     const persisted = loadRelayExecution();
-    const mayHaveSubmitted = persisted?.relayId === relayId
-      && ['submit-activated', 'submitted'].includes(String(persisted.phase || ''));
+    const code = String(error?.message || error || 'NEW_CHAT_BOOTSTRAP_FAILED');
+    // Missing intent is not affirmative evidence that a click did not happen.
+    const preSubmit = persisted?.relayId === relayId
+      && persisted.requestTextSha256 === textSha256 && persisted.phase === 'submit-intent';
+    const occupied = preSubmit && code === 'RELAY_COMPOSER_NOT_EMPTY';
+    if (occupied) clearRelayExecution(relayId); // only our non-activated record; leave the draft untouched
     return { ok: false, submitted: false,
-      effectState: mayHaveSubmitted ? 'UNKNOWN' : 'NOT_APPLIED',
-      error: String(error?.message || error || 'NEW_CHAT_BOOTSTRAP_FAILED') };
+      effectState: preSubmit ? 'NOT_APPLIED' : 'UNKNOWN',
+      notAppliedProof: occupied ? { stage: 'BEFORE_ACTIVATION', relayId, textSha256, reason: code } : null,
+      error: code };
   }
 }
 
@@ -1391,6 +1419,10 @@ async function readNewChatBootstrapStatus(message) {
       error: 'NEW_CHAT_BOOTSTRAP_RECORD_MISSING' };
   }
   const conversationKey = currentConversationKey();
+  if (record.submissionOnly === true && !['submit-activated', 'submitted', 'completed'].includes(record.phase)) {
+    return { ok: true, submitted: false, completed: false, conversationKey,
+      pendingReason: 'NEW_CHAT_ACTIVATION_INTENT_UNVERIFIED' };
+  }
   if (!conversationKey) {
     return { ok: true, submitted: false, completed: false, conversationKey: '' };
   }
@@ -1412,16 +1444,17 @@ async function readNewChatBootstrapStatus(message) {
   record.phase = 'submitted';
   saveRelayExecution(record);
   if (turnIsGenerating(routed.turn) || isGenerating()) {
-    return { ok: true, submitted: true, completed: false, conversationKey };
+    return { ok: true, submitted: true, completed: false, conversationKey, userTurnKey: routed.turnKey, userTextSha256: textSha256 };
   }
   try {
     const reply = recoverCompletedReplyFromDom(record);
     record.phase = 'completed';
     saveRelayExecution(record);
     return { ok: true, submitted: true, completed: true,
-      conversationKey, reply };
+      conversationKey, reply, userTurnKey: routed.turnKey, userTextSha256: textSha256 };
   } catch (error) {
     return { ok: true, submitted: true, completed: false, conversationKey,
+      userTurnKey: routed.turnKey, userTextSha256: textSha256,
       pendingReason: String(error?.message || error || 'NEW_CHAT_REPLY_PENDING') };
   }
 }

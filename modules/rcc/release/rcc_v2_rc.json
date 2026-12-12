@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "RCC_REBUILD_V2_RC",
-  "candidate": "RCC_COMPOSER_REBIND_20261110",
+  "candidate": "RCC_SOLO_BOOTSTRAP_EVIDENCE_20261212",
   "sourceRoot": "modules/rcc/extension",
   "candidateInventory": {
     "fileCount": 58,
@@ -123,8 +123,8 @@
       },
       {
         "path": "content/simple_relay_executor.js",
-        "size": 61232,
-        "sha256": "48900773a53f80c3684ca4c57ac64d80e84dff2f44edb0c331f42fc19f3df738"
+        "size": 63450,
+        "sha256": "f6a0855ec64503c45c35ed67dc1b85b27729222e5a06a415d8d9a78edbe7d2dc"
       },
       {
         "path": "core/conversation.js",
@@ -153,8 +153,8 @@
       },
       {
         "path": "domain/atomic_chat_service.js",
-        "size": 12134,
-        "sha256": "861e40a18a9af8d44bc7c2a91595ad3c553a2cadf9b3aea0ea550148fcfc7b24"
+        "size": 13409,
+        "sha256": "d11fe9b20e3ea3f992dab20b5c0ea57d1377e3fc161561f51acb6e2c610e5cfc"
       },
       {
         "path": "domain/conversation_rename_service.js",
@@ -183,8 +183,8 @@
       },
       {
         "path": "domain/new_chat_service.js",
-        "size": 13577,
-        "sha256": "5c670686b8f03be0ca82ec65c63316bd5f55a460eb82726384f64ffd3a5f0d3a"
+        "size": 16148,
+        "sha256": "cbc38e61c2742543804e13f717a0e464cc5ea24a231fa2a66f33e5433ad7616c"
       },
       {
         "path": "domain/node_favicon_notify_service.js",
@@ -198,8 +198,8 @@
       },
       {
         "path": "domain/readonly_diagnostics.js",
-        "size": 36796,
-        "sha256": "fa419357f696f1feff65ea5d1fe39b3bc75b6fda48bb6864115fcc150522a774"
+        "size": 36895,
+        "sha256": "b687ce412d6365488b4b37ced4cf18029132d5b68ccbbada17958b0c63df0085"
       },
       {
         "path": "domain/runtime_message_service.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "75dbabd2ab76a17c3783913d589ceb97e9671f5fe76f79aadb84e7570903f32b"
+    "aggregateSha256": "4ccb3da664c7215e552cb2b08a70859cc99ba4e6aa0d37b1fe9871767c909d49"
   },
   "activeLoaderGraph": {
     "background": [

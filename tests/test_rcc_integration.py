@@ -771,6 +771,103 @@ class RccIntegrationTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertEqual([], self.client.calls)
 
+
+    @staticmethod
+    def _submission_only_args():
+        return {"command": "send-to-created-tab", "instance_id": "instance123",
+                "session_id": "session-1", "tab_id": 10, "window_id": 11,
+                "create_operation_id": "create-1", "text": "한글\nhello", "timeout_s": 60,
+                "submission_only": True}
+
+    def _early_submission_receipt(self, operation_id, args, *, rejected=False):
+        text_hash = hashlib.sha256(args["text"].encode("utf-8")).hexdigest()
+        key = "6ad7f5b6-c834-83e8-9c00-ff70bab4204d"
+        fields = [args["instance_id"], args["session_id"], args["tab_id"], args["window_id"]]
+        user_turn = "exact-user-turn"
+        proof = {"userTurnKey": user_turn, "userTextSha256": text_hash,
+                 "sha256": hashlib.sha256(json.dumps(
+                     [operation_id, *fields, key, text_hash, user_turn], ensure_ascii=False,
+                     separators=(",", ":")).encode("utf-8")).hexdigest()}
+        result = {"type": "host:result", "requestId": operation_id, "operationId": operation_id,
+                  "id": operation_id, "command": "send-to-created-tab", "ok": True,
+                  "state": "SUBMITTED", "effectState": "APPLIED_CONFIRMED", "ambiguous": False,
+                  "submissionOnly": True, "submitted": True, "instanceId": fields[0],
+                  "sessionId": fields[1], "tabId": fields[2], "windowId": fields[3],
+                  "conversationKey": key, "textSha256": text_hash, "submissionProof": proof,
+                  "fingerprint": json.dumps([args["create_operation_id"], *fields, args["text"]], ensure_ascii=False),
+                  "resultState": "", "reply": ""}
+        if rejected:
+            result.update(ok=False, state="NOT_APPLIED", effectState="NOT_APPLIED",
+                          submitted=False, conversationKey="", submissionProof=None,
+                          error="RELAY_COMPOSER_NOT_EMPTY",
+                          notAppliedProof={"stage": "BEFORE_ACTIVATION", "relayId": operation_id,
+                                           "textSha256": text_hash, "reason": "RELAY_COMPOSER_NOT_EMPTY"})
+        return result
+
+    def test_created_tab_opt_in_submission_without_waiting_for_reply(self):
+        args = self._submission_only_args()
+        self.client.result = self._early_submission_receipt("early-submit", args)
+        result = self.call("early-submit", args)
+        self.assertEqual(result.outcome, Outcome.APPLIED)
+        self.assertEqual(result.evidence["host_state"], "SUBMITTED")
+        self.assertTrue(result.evidence["reply_pending"])
+        self.assertEqual(len(self.client.calls), 1)
+        self.assertTrue(self.client.calls[0]["extra"]["submissionOnly"])
+        self.assertEqual(self.client.calls[0]["extra"]["responseTimeoutMs"], 40000)
+        duplicate = self.call("early-submit", args)
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(len(self.client.calls), 1)
+
+    def test_created_tab_early_submission_rejects_mismatch(self):
+        args = self._submission_only_args()
+        for index, (field, value) in enumerate([
+            ("tabId", 99), ("textSha256", "0" * 64), ("submissionOnly", False),
+            ("submissionProof", {"sha256": "0" * 64}), ("fingerprint", "[]"),
+            ("conversationKey", ""), ("ambiguous", True)
+        ]):
+            op = "early-invalid-" + str(index)
+            receipt = self._early_submission_receipt(op, args)
+            receipt[field] = value
+            self.client.result = receipt
+            got = self.call(op, args)
+            self.assertEqual(got.outcome, Outcome.UNKNOWN, field)
+            self.assertEqual(got.error, "RCC_BOOTSTRAP_SUBMISSION_PROOF_UNVERIFIED")
+
+    def test_occupied_composer_requires_exact_pre_activation_proof(self):
+        args = self._submission_only_args()
+        self.client.result = self._early_submission_receipt("occupied", args, rejected=True)
+        result = self.call("occupied", args)
+        self.assertEqual(result.outcome, Outcome.NOT_APPLIED)
+        self.assertTrue(result.evidence["draft_preserved"])
+        self.client.result = self._early_submission_receipt("occupied-unproven", args, rejected=True)
+        self.client.result["notAppliedProof"]["stage"] = "AFTER_ACTIVATION"
+        result = self.call("occupied-unproven", args)
+        self.assertEqual(result.outcome, Outcome.UNKNOWN)
+
+    def test_early_submission_reconciliation_uses_original_digest_and_no_resend(self):
+        args = self._submission_only_args()
+        self.client.error = RelayEffectUnknown("RCC_RESPONSE_TIMEOUT_AFTER_DISPATCH")
+        result = self.call("early-unknown", args)
+        self.assertEqual(result.outcome, Outcome.UNKNOWN)
+        self.client.error = None
+        receipt = self._early_submission_receipt("early-unknown", args)
+        self.client.result = {"ok": True, "relayId": "early-unknown",
+                              "found": False, "completed": False, "pending": True, "result": None,
+                              "pendingStatus": {"submissionReceipt": receipt}}
+        original = {k: v for k, v in args.items() if k not in {"command", "instance_id", "submission_only"}}
+        recover = {"command": "reconcile-send-to-created-tab", "instance_id": "instance123",
+                   "relay_id": "early-unknown", "original_submission": original}
+        before = len(self.client.calls)
+        with self.assertRaisesRegex(PreconditionError, "RCC_BOOTSTRAP_ORIGINAL_SUBMISSION_DIGEST_MISMATCH"):
+            self.call("wrong-original", {**recover, "original_submission": {**original, "text": "other"}})
+        self.assertEqual(len(self.client.calls), before)
+        result = self.call("early-reconcile", recover)
+        self.assertEqual(result.outcome, Outcome.APPLIED)
+        self.assertEqual(result.evidence["reconciled_effect"], "SUBMITTED")
+        self.assertTrue(result.evidence["no_resend"])
+        self.assertEqual(self.client.calls[-1]["command"], "rcc_get_operation_result")
+        self.assertEqual(len(self.client.calls), before + 1)
+
     def test_bootstrap_send_requires_exact_creation_identity(self):
         with self.assertRaisesRegex(PreconditionError, "RCC_BOOTSTRAP_IDENTITY_REQUIRED"):
             self.call("send-bad", {
