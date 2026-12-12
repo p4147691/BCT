@@ -83,3 +83,53 @@ Verification has at most eight steps, one durable operation and the union of the
 existing child claims. Steps are sequential and stop on failure; it is not an atomic
 rollback transaction and does not claim exactly-once external effects. Tests with
 unverified side effects and crashed workers require review rather than automatic retry.
+
+## Solo Loop: typed file-pinned evidence
+
+A solo completion condition can use the original Git/unittest shape without
+changes:
+
+    {"description":"verify total","test_target":"checks.Result.test_total","source_head":"<full Git SHA>"}
+
+For a project without Git, the alternative is explicit and never interpreted
+as a legacy Git condition:
+
+    {"description":"verify receiver", "test_kind":"node_test",
+     "test_target":"receiver.test.cjs",
+     "source_files":{"receiver.test.cjs":"<64 lowercase hex digits>",
+                     "receiver.cjs":"<64 lowercase hex digits>"}}
+
+The pins are SHA-256 of raw file bytes, not text normalized for newlines.
+Register the exact intended pins in plan.completion_conditions before start;
+for an output whose exact bytes are predictable the pin may be registered
+before it exists. Include the test entry point and relevant source files.
+The manifest is bounded to 64 named files and 64 MiB total per observation.
+Only these files are attested, not every transitive import or environment
+dependency. If the intended pinned bytes change, the existing immutable
+objective cannot silently be repinned; start a new reviewed objective.
+
+Use bct_test with arguments.kind=node_test, arguments.cwd set to the authorized
+project directory, arguments.targets=["receiver.test.cjs"], and
+arguments.source_files equal to the condition's manifest. This invokes the
+installed Node runtime with its built-in TAP runner; no npm scripts, shell
+expansion or caller-supplied executable are used. The runtime must be installed
+and support node --test. Node counts a script test file as one test when it has
+no explicit node:test cases; use meaningful assertions in that file.
+The test receipt includes kind, exact target, actual matching pins, test_count,
+status and returncode only when appropriate. A nonzero exit, no passing test
+summary, skip/todo/cancellation, timeout, missing or changed pin prevents PASS.
+
+For exact byte artifacts (not behavioral verification), use test_kind and
+arguments.kind=file_sha256 with one target file and only that file's expected
+SHA-256 in source_files. No subprocess executes in this mode.
+
+Both modes resolve the cwd within the authorized Work, reject relative-path
+escapes/reparse paths, and compare file bytes before and after. Node tests are
+ordinary authorized project code, not an OS sandbox. A receipt attests the
+observed execution/bytes, not continuous immutability after the observation.
+A PASS receipt from the current Watch must match the exact kind, target and
+pins; an earlier Watch, another Work/principal/assignment epoch, unrelated
+test, different hash or mere APPLIED status does not qualify. Original
+request review, plan continuity and final response observation are unchanged.
+Existing Git/unittest receipts must still attest the clean Git HEAD and
+executed test source paths; file receipts cannot satisfy those conditions.

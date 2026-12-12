@@ -1025,9 +1025,11 @@
         {
           "path": "src/bct/mcp_server.py",
           "symbol": "bct_loop_recipe (official LOOP public adapter)"
-        }
+        },
+        {"path": "src/bct/loop_evidence.py", "symbol": "file_pins / receipt_matches"},
+        {"path": "src/bct/features/file_tests.py", "symbol": "observed_files / prepare_file_test / execute_file_test"}
       ],
-      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
+      "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules.",
       "effects": [
         "durable-loop-run-and-continuation",
         "missing-supervisor-bootstrap",
@@ -1048,6 +1050,46 @@
       ],
       "used_by": [
         "bct_loop_recipe"
+      ]
+    },
+    {
+      "id": "bct.loop_file_evidence",
+      "kind": "module",
+      "maturity": "isolated",
+      "implementation": [
+        {
+          "path": "src/bct/loop_evidence.py",
+          "symbol": "file_pins / receipt_matches"
+        },
+        {
+          "path": "src/bct/features/file_tests.py",
+          "symbol": "observed_files / prepare_file_test / execute_file_test"
+        }
+      ],
+      "contract": "Explicit node_test and file_sha256 evidence bindings share bounded exact relative path and SHA-256 validation with solo conditions. The test capability checks declared raw file bytes before and after one scoped observation, executes a Node TAP file test or verifies one artifact without subprocess, and emits kind, exact targets, pins and passing count only when verified. Legacy Git/unittest matching remains distinct. No shell command, test output persistence or continuous immutability claim.",
+      "effects": [
+        "scoped-file-hash-observation",
+        "authorized-node-test-process",
+        "durable-test-receipt"
+      ],
+      "safety": [
+        "exact-pinned-target",
+        "bounded-manifest",
+        "relative-path-and-reparse-fences",
+        "no-shell",
+        "pre-post-hash",
+        "full-passing-tap-summary",
+        "fresh-owned-watch-receipt",
+        "legacy-git-unittest-no-downgrade"
+      ],
+      "tests": [
+        "tests/test_loop_file_evidence.py",
+        "tests/test_persistent_loop_public.py",
+        "tests/test_mcp_integration.py"
+      ],
+      "used_by": [
+        "bct.loop_recipe",
+        "bct_test"
       ]
     },
     {

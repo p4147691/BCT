@@ -88,10 +88,12 @@ _TEST_ARGUMENTS = Annotated[dict[str, Any], Field(json_schema_extra={
             "title": "Run a test",
             "required": ["kind", "cwd", "targets"],
             "properties": {
-                "kind": {"enum": ["unittest", "py_compile"]},
+                "kind": {"enum": ["unittest", "py_compile", "node_test", "file_sha256"]},
                 "cwd": {"type": "string", "description": "Working directory inside the selected Work."},
                 "targets": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 64,
-                            "description": "Dotted unittest selectors or Python source paths for py_compile."},
+                            "description": "Dotted unittest selectors, Python source paths, or one relative Node test/artifact path."},
+                "source_files": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                                 "description": "Required for node_test/file_sha256: exact relative path to SHA-256 pins."},
             },
         },
         {
@@ -104,7 +106,7 @@ _TEST_ARGUMENTS = Annotated[dict[str, Any], Field(json_schema_extra={
 
 _CAPABILITY_USAGE = {
     "test": ("For a unittest, set arguments.kind to unittest, arguments.cwd to the project directory "
-             "and arguments.targets to a list of dotted test selectors. For py_compile, use Python file paths. "
+             "and arguments.targets to a list of dotted test selectors. For py_compile, use Python file paths. For node_test/file_sha256 use one relative target and source_files mapping declared files to SHA-256. "
              "Cached catalogues can submit a bounded recipe using arguments.operation=verify with steps "
              "or a versioned recipe. Each child uses the authenticated principal and current policy."),
     "verify": "Run up to 8 read metadata, test, or github_pr_status steps, or a fixed versioned recipe. Each step is durably journaled and authorized against the authenticated principal and current policy. Background operation; retrieve receipt and step_journal with bct_operation_get(wait_seconds=25). No file bodies or test output are persisted.",
@@ -780,7 +782,7 @@ def build_mcp(
             "Follow prepare_solo.next_action. Solo start requires top-level work_id, entry_context_id, "
             "instruction_text, direction_text and overall_plan. "
             "For solo start, supply plan.completion_conditions as an object keyed by requirement ID, each "
-            "with description, exact unittest test_target and full Git source_head. Omit top-level "
+            "with description, exact unittest test_target and full Git source_head, or description, test_kind (node_test/file_sha256), relative test_target and source_files SHA-256 pins. Omit top-level "
             "completion_conditions when using plan.completion_conditions. Include plan.initial_plan. "
             "For solo continuation call decide_continue with turn_decision.result, next_instruction and operation_refs. "
             "For completion call decide_complete with turn_decision.result, condition_evidence and exact PASS operation_refs. "

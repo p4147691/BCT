@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "0e42a578e6d1f1db397dc801a6da25c65f628930600c76901a0985f18bb885e0",
+  "source_fingerprint": "906fa3b801e16603532ffadafed8db76d60f9c706bcfcf33e82a37dfbe06c595",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "1484b088885a3fcb540217fab6f787ea248305477c8a40e1e22633d9a91f24eb",
-    "docs/component-library.v1.json": "7816ac7c378f877891b73fd5e2e953d69729283db6de3d28ca3dfcd93025240b",
+    "docs/component-library.v1.json": "3b088e25842b7ee07eb51245bb7c4a55b3aedfa0ecb81adb8fa1348b90211cce",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -42,11 +42,13 @@
     "src/bct/features/conversation_network.py": "950299ce295bf82f6efd2c993d8bddae1ce56294b7312ed97765ac516725f6ce",
     "src/bct/features/desktop_read.py": "f73e555548a9f2052b3d4cc43bad71fa9c7cc579d01e467bfcedd4d6847d7f9a",
     "src/bct/features/file_discovery.py": "2d42efd6c8e1f6e80902d2a7e28a1921b9bd01675f087616906975bbf1d2e1e8",
+    "src/bct/features/file_tests.py": "dfe5eb8ad2393dd9c27dbb8a3e18e2192051853202fe8ed6a75058973084ec8d",
     "src/bct/features/files.py": "bf0b58e5e87e96526fa5877093ea0b54df80b3a42a3aab1032b8c4204442a41b",
     "src/bct/features/owned_extension_action.py": "6c164bfb0cacf132940f16c15dfc9f653937b48a91d5e3e3ba648ad07e4bfa15",
     "src/bct/features/rcc.py": "7ac1f0befedf62019da08ef2c558377e9cccced1c552692f029f366ba0743074",
     "src/bct/features/snapshot.py": "a69bd0e41fa46a351573060898de1e97e3e7c8b2af121eb4a170814556a80346",
-    "src/bct/features/tests.py": "83491b1dc7fc3549270bc1e08bcaa3c579233a10687357980bdc90b6e243c84e",
+    "src/bct/features/tests.py": "93dade8aa3d7a1db0e650987ad2467a5dfcbc5c1fdac941bea9c2cf94570cf1c",
+    "src/bct/loop_evidence.py": "df24fa1c2689b6f10df3bb53c9d17d17ce88a161d18d204b592ccbfe21dc95a6",
     "src/bct/loop_recipe_assembly.py": "dfac063ef8ad89770225e9d4e86f98743eef6cda05a6f63f81e3b32928b55078",
     "src/bct/loop_recipe_contracts.py": "569f7b75889198643c577668674690fd6bd9e38fd9ab71dc8ad835b287485941",
     "src/bct/loop_recipe_ledger.py": "058bfbd090fe823f4910e54baa659ad06e1f39ae820f9c632b1a7911b9706fb8",
@@ -55,19 +57,19 @@
     "src/bct/loop_self_continuation.py": "5e0bd46876278c27e87e0c716f38702cc608229e018abc128d47f5076d661851",
     "src/bct/loop_self_dispatch.py": "11a5cde9ac71889abff29214d520b6f393d3680fba58e68bd10333564f11180a",
     "src/bct/loop_solo_origin.py": "15b35b05bedfac9ad268133537ac99da6b6a19bd1a68b808b97e6826c47c6524",
-    "src/bct/loop_solo_start.py": "c978c377c22fabdabe66fb68b01b79acba7d5c4d2cef21c619bf73914791aef7",
+    "src/bct/loop_solo_start.py": "9b39af15c3062cd61c71bc455f020dfb172134012c78ac32783f4b1e54af93d2",
     "src/bct/loop_source_capture.py": "c251a3c80882606d4ac098f40ed51d5b66c7696d5e88879630bdc882dc03e396",
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "84c931e5d968df41e2a1d51e310c93a8ea73c2658dcc00b4baa9f350aafe61a1",
+    "src/bct/loop_turns.py": "b7004f638dd439272f04e954719b0fc9a6fb7a4bd59d2f7f57e1c20360d5ede0",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
-    "src/bct/mcp_server.py": "3d12be01b70cb6cbba698221f959131952fd54dd8d0ce10ba7fad18fc93b7435",
+    "src/bct/mcp_server.py": "c935558146c1a80945128695c1937f5956c596b776b50605f4962c16ca0e7d27",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "c0aa0f7a886e34fb01f5ff59ac81a2784def0923e4c062fe8b4a843a87c288c1",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "509c1444ca016cbe7819891ecde1bf0bc0168836d177b9beb341025d7a751414",
+    "src/bct/persistent_loop_runtime.py": "f4d40720ffe218338c6e71180eb39427999dcb2b743034a53b926d274edf34e3",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -1533,9 +1535,17 @@
           {
             "path": "src/bct/mcp_server.py",
             "symbol": "bct_loop_recipe (official LOOP public adapter)"
+          },
+          {
+            "path": "src/bct/loop_evidence.py",
+            "symbol": "file_pins / receipt_matches"
+          },
+          {
+            "path": "src/bct/features/file_tests.py",
+            "symbol": "observed_files / prepare_file_test / execute_file_test"
           }
         ],
-        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts. Earlier stored planning protocols retain their completion rules.",
+        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",
@@ -1556,6 +1566,46 @@
         ],
         "used_by": [
           "bct_loop_recipe"
+        ]
+      },
+      {
+        "id": "bct.loop_file_evidence",
+        "kind": "module",
+        "maturity": "isolated",
+        "implementation": [
+          {
+            "path": "src/bct/loop_evidence.py",
+            "symbol": "file_pins / receipt_matches"
+          },
+          {
+            "path": "src/bct/features/file_tests.py",
+            "symbol": "observed_files / prepare_file_test / execute_file_test"
+          }
+        ],
+        "contract": "Explicit node_test and file_sha256 evidence bindings share bounded exact relative path and SHA-256 validation with solo conditions. The test capability checks declared raw file bytes before and after one scoped observation, executes a Node TAP file test or verifies one artifact without subprocess, and emits kind, exact targets, pins and passing count only when verified. Legacy Git/unittest matching remains distinct. No shell command, test output persistence or continuous immutability claim.",
+        "effects": [
+          "scoped-file-hash-observation",
+          "authorized-node-test-process",
+          "durable-test-receipt"
+        ],
+        "safety": [
+          "exact-pinned-target",
+          "bounded-manifest",
+          "relative-path-and-reparse-fences",
+          "no-shell",
+          "pre-post-hash",
+          "full-passing-tap-summary",
+          "fresh-owned-watch-receipt",
+          "legacy-git-unittest-no-downgrade"
+        ],
+        "tests": [
+          "tests/test_loop_file_evidence.py",
+          "tests/test_persistent_loop_public.py",
+          "tests/test_mcp_integration.py"
+        ],
+        "used_by": [
+          "bct.loop_recipe",
+          "bct_test"
         ]
       },
       {

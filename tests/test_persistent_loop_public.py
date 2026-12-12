@@ -5,6 +5,7 @@ import ast
 import hashlib
 import json
 import subprocess
+import shutil
 from contextlib import nullcontext
 from pathlib import Path
 import tempfile
@@ -175,7 +176,14 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
     async def test_solo_first_submit_proof_survives_empty_prepare_and_first_watch(self):
         await self._exercise_chat_start(solo=True, connector=True, retained=True)
 
-    async def _exercise_chat_start(self, *, solo, connector=False, retained=False):
+    @unittest.skipUnless(shutil.which("node"), "Node runtime unavailable")
+    async def test_connector_file_pinned_node_without_git_full_loop(self):
+        await self._exercise_chat_start(solo=True, connector=True, file_kind="node_test")
+
+    async def test_connector_file_hash_without_git_full_loop(self):
+        await self._exercise_chat_start(solo=True, connector=True, file_kind="file_sha256")
+
+    async def _exercise_chat_start(self, *, solo, connector=False, retained=False, file_kind=None):
         prompt = "Start this `task` in LOOP.\n\nCheck the first Watch."
         source = "BCT Control Start this task in LOOP.\n\n\nCheck the first Watch."
         with tempfile.TemporaryDirectory() as directory:
@@ -205,25 +213,41 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
             if connector:
                 repo = Path(directory) / "verification"
                 repo.mkdir()
-                (repo / "checks.py").write_text(
-                    "import unittest\nfrom pathlib import Path\n"
-                    "class Result(unittest.TestCase):\n"
-                    "    def test_result(self):\n"
-                    "        self.assertEqual(Path('../summary.txt').read_text(), 'Weekly totals\\nTotal: 17')\n",
-                    encoding="utf8",
-                )
-                def git(*args):
-                    return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
-                git("init", "-q")
-                git("add", "checks.py")
-                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                    "-c", "commit.gpgsign=false", "commit", "-qm", "verification")
-                source_head = git("rev-parse", "HEAD")
+                if file_kind:
+                    output_bytes = b"Weekly totals\nTotal: 17"
+                    pins = {"summary.txt": hashlib.sha256(output_bytes).hexdigest()}
+                    target = "summary.txt"
+                    if file_kind == "node_test":
+                        target = "checks.cjs"
+                        body = (b"const assert = require('node:assert/strict'); "
+                                b"const fs = require('node:fs'); "
+                                b"assert.equal(fs.readFileSync('summary.txt', 'utf8'), 'Weekly totals\\nTotal: 17');")
+                        (repo / target).write_bytes(body)
+                        pins[target] = hashlib.sha256(body).hexdigest()
+                    condition = {"description": "Result independently verified.",
+                                 "test_kind": file_kind, "test_target": target, "source_files": pins}
+                    self.assertFalse((repo / ".git").exists())
+                else:
+                    (repo / "checks.py").write_text(
+                        "import unittest\nfrom pathlib import Path\n"
+                        "class Result(unittest.TestCase):\n"
+                        "    def test_result(self):\n"
+                        "        self.assertEqual(Path('../summary.txt').read_text(), 'Weekly totals\\nTotal: 17')\n",
+                        encoding="utf8",
+                    )
+                    def git(*args):
+                        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+                    git("init", "-q")
+                    git("add", "checks.py")
+                    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "verification")
+                    source_head = git("rev-parse", "HEAD")
+                    condition = {"description": "Result independently verified.",
+                                 "test_target": "checks.Result.test_result", "source_head": source_head}
                 arguments.pop("solo")
                 arguments.pop("completion_conditions")
                 arguments.update(action="start_solo", plan={"completion_conditions": {
-                    "result": {"description": "Result independently verified.",
-                               "test_target": "checks.Result.test_result", "source_head": source_head}
+                    "result": condition
                 }, "initial_plan": {
                     "plan_id": "report", "active_stage_id": "verify",
                     "stages": [{"id": "verify", "depends_on": [], "goal": "Verify the requested result",
@@ -420,6 +444,22 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaisesRegex(ValueError, "DELAYED_SOURCE_USER_PROOF_REQUIRED"):
                             service.ledger.prearm_task(**binding, baseline={**current, "tabId": current["tabId"] + 1})
                     self.assertEqual(runner.register_initial_watch(lid, prepared["manager"]), "WATCHING")
+                    if file_kind:
+                        from bct.features.tests import TestFeature
+                        (repo / "summary.txt").write_bytes(output_bytes)
+                        work = store.get_work(arguments["work_id"])
+                        feature = TestFeature()
+                        def file_trial(ref, source_pins):
+                            req = feature.prepare(work=work, arguments={"cwd": str(repo), "kind": file_kind,
+                                "targets": [condition["test_target"]], "source_files": source_pins})
+                            store.begin_operation(operation_id=ref, work=work, principal_id=work.owner_principal_id,
+                                request_digest=ref, capability="test", target=req.target, resources=(), policy_revision="test")
+                            result = feature.execute(req)
+                            self.assertEqual(result.evidence["status"], "PASS", result)
+                            store.finish_operation(operation_id=ref, outcome=result.outcome, evidence=result.evidence,
+                                error=None, release_claims=True)
+                        file_trial("stale-file-test", pins)
+                        (repo / "summary.txt").unlink()
                     def render_terminal(turn, user_key, instruction, body, *, turn_key=None, count=1):
                         sha = _rcc_submitted_text_sha256(instruction)
                         current.update(ok=True, conversationKey=MANAGER, latestUserTurnKey=user_key,
@@ -488,11 +528,14 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(revised["plan"]["revision"], 2, revised)
                     self.assertEqual(revised["turn"]["conversation_key"], MANAGER)
                     from bct.features.tests import TestFeature
-                    (Path(directory) / "summary.txt").write_text("Weekly totals\nTotal: 17", encoding="utf8")
+                    (repo / "summary.txt" if file_kind else Path(directory) / "summary.txt").write_bytes(b"Weekly totals\nTotal: 17")
                     work = store.get_work(arguments["work_id"])
                     feature = TestFeature()
-                    request = feature.prepare(work=work, arguments={"cwd": str(repo), "kind": "unittest",
-                        "targets": ["checks.Result.test_result"]})
+                    test_args = {"cwd": str(repo), "kind": file_kind or "unittest",
+                                 "targets": [condition["test_target"]]}
+                    if file_kind:
+                        test_args["source_files"] = condition["source_files"]
+                    request = feature.prepare(work=work, arguments=test_args)
                     store.begin_operation(operation_id="test-result", work=work, principal_id=work.owner_principal_id,
                         request_digest="test-result", capability="test", target=request.target,
                         resources=(), policy_revision="test")
@@ -500,6 +543,16 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.evidence["status"], "PASS", result)
                     store.finish_operation(operation_id="test-result", outcome=result.outcome,
                         evidence=result.evidence, error=None, release_claims=True)
+                    if file_kind:
+                        # Different raw bytes can also pass an observation; that
+                        # is not proof for the immutable original requirement.
+                        modified = repo / condition["test_target"]
+                        original = modified.read_bytes()
+                        changed = original + b"\n"
+                        modified.write_bytes(changed)
+                        wrong_pins = {**pins, condition["test_target"]: hashlib.sha256(changed).hexdigest()}
+                        file_trial("other-file-pin", wrong_pins)
+                        modified.write_bytes(original)
                     verified = [{**entry, "state": "verified", "requirements": ["result"],
                                  "finding": "Watch bound, output passed the specified test"} for entry in review]
                     final = {"result": "Summary verified", "condition_evidence": {"result": "summary.txt"},
@@ -540,6 +593,14 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(procedures[wake_ref]["user_turn_key"], wake_key)
                     first_ref, = [ref for ref, r in procedures.items() if r["kind"] == "initial_response"]
                     verified[1] = {**verified[1], "requirements": [], "procedure_refs": [first_ref, wake_ref]}
+                    if file_kind:
+                        for ref, reason in (("stale-file-test", "LOOP_SOLO_FRESH_PASS_REQUIRED"),
+                                            ("other-file-pin", "LOOP_SOLO_CONDITION_TEST_REQUIRED")):
+                            rejected = (await server.call_tool("bct_loop_recipe", {
+                                **args2, "action": "decide_complete", "turn_decision": {
+                                    **final, "request_review": verified, "operation_refs": [ref]},
+                            })).structured_content
+                            self.assertEqual(rejected["reason"], reason, rejected)
                     accepted = (await server.call_tool("bct_loop_recipe", {
                         **args2, "action": "decide_complete", "turn_decision": {**final, "request_review": [
                             {"prior_index": i, **{k: v for k, v in item.items() if k != "source"}}

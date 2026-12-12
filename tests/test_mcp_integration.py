@@ -189,6 +189,9 @@ class MCPIntegrationTests(unittest.TestCase):
                     self.assertEqual(set(direct["required"]), {"kind", "cwd", "targets"})
                     self.assertEqual(direct["properties"]["targets"]["items"], {"type": "string"})
                     self.assertIn("unittest", direct["properties"]["kind"]["enum"])
+                    self.assertIn("node_test", direct["properties"]["kind"]["enum"])
+                    self.assertIn("file_sha256", direct["properties"]["kind"]["enum"])
+                    self.assertIn("source_files", direct["properties"])
                     self.assertEqual(cached["properties"]["operation"]["const"], "verify")
                     relay_description = next(tool.description for tool in catalogue.tools
                                              if tool.name == "bct_browser")
@@ -502,6 +505,24 @@ class MCPIntegrationTests(unittest.TestCase):
                         "work_id": "verification", "request_summary": "bounded verification",
                         "roots": [str(self.project)], "actions": ["verify", "read", "test"],
                     })
+                    checks = [("file_sha256", "hello.txt")]
+                    if shutil.which("node"):
+                        (self.project / "checks.cjs").write_bytes(
+                            b"require('node:assert/strict').equal(2 + 2, 4);")
+                        checks.append(("node_test", "checks.cjs"))
+                    for kind, target in checks:
+                        pin = hashlib.sha256((self.project / target).read_bytes()).hexdigest()
+                        args = {"work_id": "verification", "operation_id": "file-evidence-" + kind,
+                                "arguments": {"kind": kind, "cwd": str(self.project), "targets": [target],
+                                              "source_files": {target: pin}}}
+                        actual = await session.call_tool("bct_test", args)
+                        self.assertFalse(actual.is_error, actual)
+                        self.assertEqual(actual.structured_content["evidence"]["status"], "PASS", actual)
+                        receipt = await session.call_tool("bct_operation_get", {
+                            "work_id": args["work_id"], "operation_id": args["operation_id"]})
+                        self.assertEqual(receipt.structured_content["evidence"]["source_files"], {target: pin})
+                        self.assertEqual(receipt.structured_content["evidence"]["kind"], kind)
+                        self.assertGreater(receipt.structured_content["evidence"]["test_count"], 0)
                     verification = {
                         "work_id": "verification", "operation_id": "verification-1",
                         "arguments": {"steps": [

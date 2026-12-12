@@ -18,6 +18,7 @@ from typing import Any, Callable, Coroutine
 
 from bct.core.models import PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
+from bct.loop_evidence import file_pins, is_file_test_kind
 from bct.loop_review_receipts import RequestReviewError, issue
 from bct.loop_recipe_flow import LinkKind
 from bct.loop_self_dispatch import LoopSelfDispatcher
@@ -1149,7 +1150,16 @@ def _solo_conditions(plan, top_level):
     for key, condition in nested.items():
         path = f"{field}.{key}"
         if not isinstance(condition, dict):
-            raise LoopInputError(reason, path, "object with description, test_target and source_head", condition)
+            raise LoopInputError(reason, path, "object with description, test_target and source_head, or explicit test_kind and source_files", condition)
+        if is_file_test_kind(condition.get("test_kind")):
+            description = condition.get("description")
+            if not isinstance(description, str) or not description.strip() or len(description) > 2000:
+                raise LoopInputError(reason, f"{path}.description", "nonempty text up to 2000 characters", description)
+            try:
+                file_pins(condition["test_kind"], condition.get("test_target"), condition.get("source_files"))
+            except (ValueError, TypeError) as exc:
+                raise LoopInputError(reason, f"{path}.source_files", "exact relative test_target and SHA-256 file pins", condition.get("source_files")) from exc
+            continue
         for name, expected in (
             ("description", "nonempty text up to 2000 characters"),
             ("test_target", "exact unittest selector, up to 512 characters"),

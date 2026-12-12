@@ -1,5 +1,7 @@
 """The public handoff from solo source preparation to first-plan submission."""
 
+from bct.loop_evidence import FILE_CONDITION_FIELDS, FILE_CONDITION_GUIDANCE, is_file_test_kind
+
 SOLO_START_TEXT_FIELDS = ("work_id", "entry_context_id", "instruction_text", "direction_text", "overall_plan")
 
 SOLO_START_GUIDANCE = (
@@ -9,9 +11,7 @@ SOLO_START_GUIDANCE = (
     "direction_text is your own concise statement of the requested work and its checks, "
     "and overall_plan is your sequence of work through verification. "
     "To save the first plan in this call, put both completion_conditions and initial_plan inside plan. "
-    "Key plan.completion_conditions by requirement ID; each value needs description, test_target "
-    "(the exact dotted unittest selector) and source_head (the verified full Git SHA for that test). "
-    "Use the authorized project's test and Git evidence for these values. "
+    "Key plan.completion_conditions by requirement ID. " + FILE_CONDITION_GUIDANCE +
     "Give plan.initial_plan a plan_id, active_stage_id and nonempty stages. Each stage needs id, "
     "depends_on (earlier stage IDs; use [] for the first), goal, work, deliverable, acceptance and "
     "requirements (matching condition IDs). Cover every requirement and activate a stage with no prerequisites. "
@@ -40,7 +40,9 @@ def missing_solo_start_fields(arguments):
     elif isinstance(conditions, dict):
         for condition in conditions.values():
             if isinstance(condition, dict):
-                missing.update(_missing_keys(condition, ("description", "test_target", "source_head"), path + ".*."))
+                fields = (FILE_CONDITION_FIELDS if is_file_test_kind(condition.get("test_kind"))
+                          else ("description", "test_target", "source_head"))
+                missing.update(_missing_keys(condition, fields, path + ".*."))
             elif _absent(condition):
                 missing.add(path + ".*")
 

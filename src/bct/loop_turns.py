@@ -8,6 +8,8 @@ import time
 
 from bct.core.models import OperationState, Outcome, PreconditionError, Principal
 from bct.loop_recipe_contracts import LoopContractError
+from bct.loop_evidence import (FILE_CONDITION_FIELDS, FILE_CONDITION_GUIDANCE, FILE_RUN_GUIDANCE,
+                               file_pins, is_file_test_kind, receipt_matches)
 from bct.loop_recipe_ledger import LoopRecipeLedger
 from bct.loop_review_receipts import (
     RequestReviewError, available_receipts, issue, record_received_wake, record_watch_receipts,
@@ -353,6 +355,21 @@ class LoopTurns:
             if not isinstance(value, dict):
                 normalized[key] = _text(value, 2000)
                 continue
+            if is_file_test_kind(value.get("test_kind")):
+                fields = set(FILE_CONDITION_FIELDS)
+                protocol = value.get("planning_protocol")
+                if (value.keys() != fields and (value.keys() != fields | {"planning_protocol"}
+                        or protocol not in (EVIDENCE_PLAN_PROTOCOL, REQUEST_REVIEW_PROTOCOL))):
+                    raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID")
+                try:
+                    pins = file_pins(value["test_kind"], value["test_target"], value["source_files"])
+                except (ValueError, TypeError) as exc:
+                    raise LoopContractError("LOOP_CONDITION_TEST_BINDING_INVALID") from exc
+                normalized[key] = {"description": _text(value["description"], 2000),
+                    "test_kind": value["test_kind"], "test_target": value["test_target"], "source_files": pins}
+                if protocol:
+                    normalized[key]["planning_protocol"] = protocol
+                continue
             fields = {"description", "test_target", "source_head"}
             protocol = value.get("planning_protocol")
             if (value.keys() != fields and
@@ -484,8 +501,8 @@ class LoopTurns:
             ]
         result = {"status": "OK", "objective": objective, "turn": self._turn_view(turn),
                   "planning_guidance": (_PLAN_GUIDANCE + " This Loop is solo. Do not hand off or create another node. "
-                      "For each completion condition save description, test_target and source_head. "
-                      "Complete with a fresh matching bct_test unittest receipt for each condition. "
+                      + FILE_CONDITION_GUIDANCE +
+                      "Complete with a fresh matching bct_test receipt for each condition. "
                       "If observation expires, resume this turn to read the same response again."
                       if objective["solo"] else _PLAN_GUIDANCE),
                   "previous_turn": self._turn_view(prior), "plan": dict(plan) if plan else None,
@@ -516,7 +533,7 @@ class LoopTurns:
                 " Run each required unittest with bct_test. Supply work_id and operation_id at the top level. "
                 "Set arguments.kind to unittest, arguments.cwd to the clean repository root and arguments.targets "
                 "to a list containing that condition's test_target. Compare the receipt's source_head with the "
-                "condition's source_head. " + _REQUEST_REVIEW_GUIDANCE)
+                "condition's source_head. " + FILE_RUN_GUIDANCE + _REQUEST_REVIEW_GUIDANCE)
         if plan:
             result["plan"]["plan"] = json.loads(result["plan"].pop("plan_json"))
         return result
@@ -789,7 +806,12 @@ class LoopTurns:
                 capabilities.add((operation["capability"], operation["created_at"]))
                 if solo and operation["capability"]=="test":
                     evidence=json.loads(operation["evidence_json"] or "{}")
-                    if evidence.get("kind")=="unittest" and evidence.get("status")=="PASS" and evidence.get("returncode")==0:
+                    kind = evidence.get("kind")
+                    allowed = (kind == "unittest" and any(not isinstance(c, dict) or
+                               c.get("test_kind", "unittest") == kind for c in conditions.values())) or (
+                               is_file_test_kind(kind) and any(isinstance(c, dict) and
+                               c.get("test_kind") == kind for c in conditions.values()))
+                    if allowed and evidence.get("status") == "PASS" and evidence.get("returncode") == 0:
                         passed[ref] = (operation["created_at"], evidence)
             if route == "return":
                 handoff = db.execute("""SELECT turn,decision_json FROM loop_recipe_turns
@@ -840,10 +862,7 @@ class LoopTurns:
                 if solo:
                     for key, condition in conditions.items():
                         for ref, (created, evidence) in passed.items():
-                            if (isinstance(condition, dict) and created >= watch["created_at"]
-                                    and evidence.get("source_head") == condition["source_head"]
-                                    and evidence.get("targets") == [condition["test_target"]]
-                                    and evidence.get("test_source_paths")):
+                            if created >= watch["created_at"] and receipt_matches(condition, evidence):
                                 verified_conditions[key] = ref
                                 break
                     if verified_conditions.keys() != conditions.keys():

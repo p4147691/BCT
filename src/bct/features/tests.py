@@ -13,6 +13,8 @@ from typing import Any
 from bct.core.models import FeatureRequest, FeatureResult, Outcome, PreconditionError, Work
 
 from .common import resolve_in_work
+from bct.loop_evidence import FILE_TEST_KINDS
+from .file_tests import prepare_file_test, execute_file_test
 
 
 # Run the ordinary unittest CLI with a result that records executed source files.
@@ -83,7 +85,7 @@ def _clean_test_head(cwd: str) -> str:
 
 class TestFeature:
     capability = "test"
-    _kinds = {"py_compile", "unittest"}
+    _kinds = {"py_compile", "unittest"} | FILE_TEST_KINDS
 
     def prepare(self, *, work: Work, arguments: dict[str, Any]) -> FeatureRequest:
         cwd = resolve_in_work(work, str(arguments.get("cwd") or ""), must_exist=True)
@@ -98,6 +100,13 @@ class TestFeature:
             raise PreconditionError("TEST_TARGETS_INVALID")
         if timeout <= 0 or timeout > 600:
             raise PreconditionError("TEST_TIMEOUT_INVALID")
+        if kind in FILE_TEST_KINDS:
+            pins = prepare_file_test(kind, targets, arguments.get("source_files"))
+            return FeatureRequest(self.capability, str(cwd),
+                {"kind": kind, "targets": targets, "source_files": pins, "timeout_s": timeout},
+                ("test:" + str(cwd).casefold(),))
+        if "source_files" in arguments:
+            raise PreconditionError("FILE_TEST_PINS_REQUIRE_EXPLICIT_KIND")
         normalized: list[str] = []
         for target in targets:
             if not isinstance(target, str) or not target or target.startswith("-"):
@@ -120,6 +129,8 @@ class TestFeature:
 
     def execute(self, request: FeatureRequest) -> FeatureResult:
         kind = request.arguments["kind"]
+        if kind in FILE_TEST_KINDS:
+            return execute_file_test(request)
         targets = request.arguments["targets"]
         argv = [sys.executable, "-m", "py_compile", *targets] if kind == "py_compile" else [
             sys.executable, "-m", "unittest", "-q", *targets
