@@ -121,6 +121,43 @@ class SoloReplacementTests(unittest.IsolatedAsyncioTestCase):
         service.latest = Mock(return_value=after)
         self.assertEqual(service._response_for(row), {})
 
+    def test_empty_first_reply_segment_baseline_accepts_only_same_terminal_wrapper(self):
+        body = "Final response after tool segments collapse."
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        ctx = dict(execution_path="LOOP", source_proof_kind="RCC_PREARM_USER_TURN",
+                   instance_id="a"*32, watched_session_id="b"*32, watched_tab_id=2,
+                   watched_window_id=3, baseline_count=3, baseline_key=OTHER,
+                   baseline_sha="", baseline_generating=True,
+                   source_user_turn_key=TURN, source_user_sha256="a"*64)
+        row = dict(context=ctx, conversation_key=CHAT, response_turn_id="first")
+        final = dict(ok=True, conversationKey=CHAT, tabId=2, windowId=3,
+                     observedAt=200, observationState="TERMINAL", terminal=True,
+                     generating=False, inputReady=True, responseTurnCount=1,
+                     responseTurnKey=OTHER, completedLatestUserTurnKey=OTHER,
+                     latestUserTurnKey=TURN, responseSourceUserTurnKey=TURN,
+                     latestUserSha256="a"*64, responseSourceUserSha256="a"*64,
+                     latestUserTextOccurrenceCount=1, responseSourceUserTextOccurrenceCount=1,
+                     responseText=body, responseSha256=digest)
+        service = SendDelayedMessageService.__new__(SendDelayedMessageService)
+        service.latest = Mock(return_value=final)
+        self.assertTrue(service._response_for(row)["response_complete"])
+        service.latest.assert_called_once_with(instance_id="a"*32, conversation_key=CHAT,
+                                                expected_attachment=("b"*32,2,3))
+        for change in ({"responseTurnKey":CHAT}, {"completedLatestUserTurnKey":""},
+                       {"tabId":7}, {"windowId":4}, {"conversationKey":OTHER},
+                       {"responseSourceUserTurnKey":CHAT+":0:user"}, {"latestUserSha256":"b"*64},
+                       {"responseSourceUserTextOccurrenceCount":2}, {"latestUserTextOccurrenceCount":True},
+                       {"terminal":False}, {"inputReady":False}, {"generating":True},
+                       {"responseSha256":"f"*64}, {"responseText":""}, {"responseTurnCount":0},
+                       {"observedAt":None}):
+            service.latest = Mock(return_value={**final, **change})
+            self.assertEqual(service._response_for(row), {}, change)
+        for change in ({"baseline_generating":False}, {"baseline_sha":"b"*64},
+                       {"source_proof_kind":"BCT_PLANNED_SOURCE_SEND"}, {"watched_session_id":""},
+                       {"baseline_key":CHAT}, {"execution_path":"DIRECT_EXACT_TARGET"}):
+            service.latest = Mock(return_value=final)
+            self.assertEqual(service._response_for({**row,"context":{**ctx,**change}}), {},change)
+
     def test_recovered_watch_requires_exact_attachment_source_and_new_terminal_reply(self):
         body = "Finished."
         sha = hashlib.sha256(body.encode()).hexdigest()

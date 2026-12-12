@@ -51,3 +51,7 @@ bct_reconcile_created_chat_message_send(호환 이름 reconcile-send-to-created-
 검증한다. 저장된 제출/미실행 증거와 원본 대상 및 원문이 모두 일치할 때만
 해당 원본 Claim을 해제하며 원본 UNKNOWN 영수증은 변경하지 않는다.
 기존 legacy 영수증 복구 경로는 별도로 유지한다.
+
+## First reply wrapper collapse
+
+A prearmed LOOP with an empty assistant digest, generating=true, and multiple observed segments can finish with fewer rendered segments. The exact UUID wrapper and :0:user key, both source hashes, unique occurrence, original session/tab/window, terminal and input-ready flags, completed user wrapper and recomputed response digest must all agree. A nonempty prior digest, another wrapper or ambiguous source does not qualify for this compatibility path. No historical marker is fabricated. Resume an expired MEASUREMENT_UNVERIFIED observation on the same Watch; never send a new message or bypass the stored decision and UNKNOWN gates.

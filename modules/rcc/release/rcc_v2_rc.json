@@ -123,8 +123,8 @@
       },
       {
         "path": "content/simple_relay_executor.js",
-        "size": 63450,
-        "sha256": "f6a0855ec64503c45c35ed67dc1b85b27729222e5a06a415d8d9a78edbe7d2dc"
+        "size": 63388,
+        "sha256": "d1c64dc89328b4de0682ec388bfc657081fab7328e3a4ef454ca19a8f4dbc6d7"
       },
       {
         "path": "core/conversation.js",
@@ -297,7 +297,7 @@
         "sha256": "b3ad92bc20564a905bffc37f3e524e2c8e8c5ae71c02517a301cedd5cf1341cd"
       }
     ],
-    "aggregateSha256": "4ccb3da664c7215e552cb2b08a70859cc99ba4e6aa0d37b1fe9871767c909d49"
+    "aggregateSha256": "0af3810183be6d3343a2d8dc08b745c5b2ce188d784baefbe082ac2dacc8a617"
   },
   "activeLoaderGraph": {
     "background": [

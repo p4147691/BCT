@@ -88,6 +88,48 @@ def first_reply_segments_time(reply, target, turn_key, user_sha):
     return None
 
 
+def empty_first_reply_segments(context):
+    """Legacy Watch: exact ongoing user wrapper, with no assistant body yet.
+
+    No historical timestamp/segment marker is invented. Only an empty baseline
+    bound to the first user unit of the same UUID wrapper is eligible.
+    """
+    key = context.get("baseline_key")
+    return (context.get("execution_path") == "LOOP"
+            and context.get("source_proof_kind") == "RCC_PREARM_USER_TURN"
+            and not context.get("source_send_operation_id")
+            and context.get("baseline_generating") is True
+            and context.get("baseline_sha") == ""
+            and type(context.get("baseline_count")) is int and context["baseline_count"] > 1
+            and _identifier(key, _UUID)
+            and context.get("source_user_turn_key") == key + ":0:user"
+            and _identifier(context.get("source_user_sha256"), r"[a-f0-9]{64}")
+            and _identifier(context.get("watched_session_id"), r"[a-f0-9]{32}")
+            and all(type(context.get(k)) is int and context[k] > 0 for k in
+                    ("watched_tab_id", "watched_window_id")))
+
+
+def terminal_after_empty_segments(reply, context):
+    """Fresh exact-attachment read, same first user and wrapper, nonempty reply."""
+    key = context["baseline_key"]
+    sha = context["source_user_sha256"]
+    return (empty_first_reply_segments(context)
+            and reply.get("ok") is True
+            and reply.get("observationState") == "TERMINAL"
+            and reply.get("terminal") is True and reply.get("inputReady") is True
+            and reply.get("generating") is False
+            and reply.get("responseTurnKey") == reply.get("completedLatestUserTurnKey") == key
+            and reply.get("latestUserTurnKey") == reply.get("responseSourceUserTurnKey") == key + ":0:user"
+            and reply.get("latestUserSha256") == reply.get("responseSourceUserSha256") == sha
+            and all(type(reply.get(k)) is int and reply[k] == 1 for k in
+                    ("latestUserTextOccurrenceCount", "responseSourceUserTextOccurrenceCount"))
+            and type(reply.get("responseTurnCount")) is int
+            and 0 < reply["responseTurnCount"] < context["baseline_count"]
+            and type(reply.get("observedAt")) is int and reply["observedAt"] > 0
+            and _identifier(reply.get("responseSha256"), r"[a-f0-9]{64}")
+            and isinstance(reply.get("responseText"), str) and bool(reply["responseText"].strip()))
+
+
 def terminal_after_segments(reply, count, baseline_sha, observed_at):
     """Only called on the same attachment after rechecking both source keys, hashes and counts."""
     return (0 < reply["responseTurnCount"] <= count and reply.get("observationState") == "TERMINAL"

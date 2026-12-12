@@ -267,6 +267,8 @@ class DeployFeature:
         """Choose one immutable release without weakening prior install receipts."""
         from bct import rcc_protected_install as rcc
         first_submit_releases = {
+            "3b241512dd737b83f984a8c3c85a6f784a704f9f260a2e36290ecfc9c5228b9e":
+                ("RCC_SOLO_BOOTSTRAP_WATCH_20261212", "rcc-guarded-install-solo-bootstrap-watch-20261212"),
             "858b31fa4499667fe6c84f4316258596b21155000afecb1f7192543af6763d7b":
                 ("RCC_SOLO_BOOTSTRAP_EVIDENCE_20261212", "rcc-guarded-install-solo-bootstrap-evidence-20261212"),
             "73f3a0baba36888bd5ac9f229fcddc0a53ae44348d5aabd8f2bfd46224bf4a59":

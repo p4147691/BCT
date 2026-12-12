@@ -562,6 +562,11 @@ function editorDraftText(editor) {
   return RelayCore.normalizeMessageText(raw);
 }
 
+function assertBlankBootstrapRoute() {
+  if (currentConversationKey() || getMessageUnits('user').length || getConversationTurns().length)
+    throw new Error('NEW_CHAT_BOOTSTRAP_TAB_NOT_BLANK');
+}
+
 function waitForExactUserSubmission(record, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -965,8 +970,7 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
 
   if (editorDraftText(editor)) throw new Error('RELAY_COMPOSER_NOT_EMPTY');
   if (tracking?.bootstrapCreatedTab === true) {
-    if (currentConversationKey() || getMessageUnits('user').length || getConversationTurns().length)
-      throw new Error('NEW_CHAT_BOOTSTRAP_TAB_NOT_BLANK');
+    assertBlankBootstrapRoute();
     const active = loadRelayExecution();
     if (active?.relayId !== tracking.relayId || active.phase !== 'submit-intent')
       throw new Error('NEW_CHAT_BOOTSTRAP_INTENT_CHANGED');
@@ -1000,8 +1004,7 @@ async function sendPrompt(text, tracking = null, awaitReply = true) {
           const active = loadRelayExecution();
           if (active?.relayId !== tracking.relayId || active.phase !== 'submit-intent')
             throw new Error('NEW_CHAT_BOOTSTRAP_INTENT_CHANGED');
-          if (currentConversationKey() || getMessageUnits('user').length || getConversationTurns().length)
-            throw new Error('NEW_CHAT_BOOTSTRAP_TAB_NOT_BLANK');
+          assertBlankBootstrapRoute();
           saveRelayExecution({ ...active, phase: 'submit-activated', submittedAt: Date.now() });
           const saved = loadRelayExecution();
           if (saved?.relayId !== tracking.relayId || saved.phase !== 'submit-activated')

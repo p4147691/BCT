@@ -14,7 +14,8 @@ from enum import Enum
 from typing import Callable
 
 from .loop_source_capture import (entry_run_suffix, first_reply_segments_time, replacement_observation,
-                                  retained_first_submit, terminal_after_segments)
+                                  retained_first_submit, terminal_after_segments,
+                                  empty_first_reply_segments, terminal_after_empty_segments)
 from .continuation_primitives import (
     ActionRequest, Alarm, ContinuationContext, ContinuationDecision,
     ContinuationRoute, branch_for_decision, response_ready_alarm,
@@ -1964,17 +1965,18 @@ class SendDelayedMessageService:
         replaced = ctx.get("execution_path") == "LOOP" and bool(ctx.get("first_submit_replacement_id"))
         segment_time = ctx.get("first_reply_segments_observed_at") if ctx.get("execution_path") == "LOOP" else None
         tracked_segments = type(segment_time) is int and segment_time > 0
-        if replaced or tracked_segments or on_verified_wake is not None:
+        empty_segments = empty_first_reply_segments(ctx)
+        if replaced or tracked_segments or empty_segments or on_verified_wake is not None:
             binding = (ctx["watched_session_id"], ctx["watched_tab_id"], ctx["watched_window_id"])
         observed = (self.latest(instance_id=instance, conversation_key=worker,
                                 expected_attachment=binding)
                     if binding else self.latest(instance_id=instance, conversation_key=worker))
         if observed.get("ok") is not True:
             return reject("RCC_READ_UNAVAILABLE")
-        if (replaced or tracked_segments) and (observed.get("conversationKey"), observed.get("tabId"), observed.get("windowId")) != (
+        if (replaced or tracked_segments or empty_segments) and (observed.get("conversationKey"), observed.get("tabId"), observed.get("windowId")) != (
                 worker, ctx["watched_tab_id"], ctx["watched_window_id"]):
             return reject("RCC_READ_UNAVAILABLE")
-        if (replaced or tracked_segments) and any(type(observed.get(k)) is not int for k in (
+        if (replaced or tracked_segments or empty_segments) and any(type(observed.get(k)) is not int for k in (
                 "latestUserTextOccurrenceCount", "responseSourceUserTextOccurrenceCount", "responseTurnCount")):
             return reject("SOURCE_OCCURRENCE_AMBIGUOUS")
         current_count=observed.get("responseTurnCount")
@@ -2113,7 +2115,8 @@ class SendDelayedMessageService:
                           and observed.get("observationState") == "TERMINAL")
         response_key = str(observed.get("responseTurnKey") or "")
         segments_completed = tracked_segments and terminal_after_segments(observed, baseline_count, ctx["baseline_sha"], segment_time)
-        if not (changed or (trusted_self_source and response_changed) or replaced_reply or segments_completed):
+        empty_segments_completed = empty_segments and terminal_after_empty_segments(observed, ctx)
+        if not (changed or (trusted_self_source and response_changed) or replaced_reply or segments_completed or empty_segments_completed):
             return reject("RESPONSE_NOT_NEW")
         same_inflight_turn_completed = (
             ctx.get("baseline_generating") is True
@@ -2126,7 +2129,7 @@ class SendDelayedMessageService:
                 or observed.get("generating") is not False
                 or not response_key.strip()
                 or (response_key == ctx.get("baseline_key")
-                    and not (same_inflight_turn_completed or segments_completed))):
+                    and not (same_inflight_turn_completed or segments_completed or empty_segments_completed))):
             return reject("RESPONSE_NOT_TERMINAL")
         response = normalize_rcc_latest_assistant(
             observed,conversation_key=worker,

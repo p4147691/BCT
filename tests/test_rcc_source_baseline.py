@@ -19,7 +19,7 @@ class RccSourceBaselineTests(unittest.TestCase):
         release = json.loads((
             self.root / "modules" / "rcc" / "release" / "rcc_v2_rc.json"
         ).read_text(encoding="utf-8-sig"))
-        self.assertEqual("RCC_COMPOSER_REBIND_20261110", release["candidate"])
+        self.assertEqual("RCC_SOLO_BOOTSTRAP_EVIDENCE_20261212", release["candidate"])
         self.assertEqual(
             "ec256e89fdaf8ebd6bae5f6892ae3f108d660c1b235e9aa74a0fb371dbbe3ada",
             release["rollbackBaseline"]["aggregateSha256"],
