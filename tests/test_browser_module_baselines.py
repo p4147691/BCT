@@ -29,11 +29,24 @@ class BrowserModuleBaselineTests(unittest.TestCase):
             superseded=frozenset(
                 {
                     "extension/manifest.json",
+                    "extension/popup.html",
+                    "extension/popup.js",
                     "helper.py",
                     "launcher.py",
                     "validate_extension.py",
                 }
             ),
+        )
+
+    def test_proxy_popup_separates_live_state_from_proton_history(self) -> None:
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for the proxy popup regression suite")
+        subprocess.run(
+            [node, str(ROOT / "tests" / "test_proxy_popup.cjs")],
+            cwd=ROOT, check=True, timeout=20,
         )
 
     def test_new_tab_source_matches_recovered_live_bytes(self) -> None:
