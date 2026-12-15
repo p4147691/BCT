@@ -111,24 +111,31 @@ def start_proxy():
     if _proxy.poll() is not None:
         raise RuntimeError("WIREPROXY_START_FAILED")
 
+# Connectivity is independent of any routed website's access policy.
+PROBE_URLS = (
+    "https://www.gstatic.com/generate_204",
+    "https://cp.cloudflare.com/generate_204",
+)
+
 def probe():
-    p = subprocess.run(
-        ["curl.exe", "-L", "-sS", "--connect-timeout", "8", "--max-time", "25",
-         "--proxy", "socks5h://127.0.0.1:25344", "-o", "NUL",
-         "-w", "%{http_code}|%{time_total}", "https://f95zone.to/"],
-        capture_output=True, text=True, timeout=30,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    out = (p.stdout or "").strip()
-    code = 0
-    total = None
-    try:
-        parts = out.split("|")
-        code = int(parts[0])
-        total = float(parts[1])
-    except Exception:
-        pass
-    return {"ok": p.returncode == 0 and 200 <= code < 400, "http": code, "seconds": total}
+    result = {"ok": False, "http": 0, "seconds": None}
+    for url in PROBE_URLS:
+        try:
+            p = subprocess.run(
+                ["curl.exe", "-q", "-sS", "--connect-timeout", "5", "--max-time", "9",
+                 "--noproxy", "", "--proxy", f"socks5h://{SOCKS}", "-o", "NUL",
+                 "-w", "%{http_code}|%{time_total}", url],
+                capture_output=True, text=True, timeout=11,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            code, elapsed = (p.stdout or "").strip().split("|")
+            result = {"ok": p.returncode == 0 and code == "204",
+                      "http": int(code), "seconds": float(elapsed)}
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            result = {"ok": False, "http": 0, "seconds": None}
+        if result["ok"]:
+            break
+    return result
 
 def set_state(ok, state, detail="", extra=None):
     global _last
