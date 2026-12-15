@@ -14,7 +14,7 @@ small{color:#555;display:block;margin-top:5px}#state{font-size:15px;font-weight:
 <div class="card"><b>현재 프록시 상태</b><div id="state" role="status">상태 확인 중…</div><small id="helper"></small><small>사이트별 접속 허용 여부는 별도입니다.</small></div>
 <div class="card history"><b id="jobHeading">마지막 Proton 설정 기록</b><small id="jobTime"></small><div id="job"></div></div>
 <div class="card">
-<button class="primary" id="proton">Proton 설정 자동 받기</button>
-<small>로그인되어 있으면 WireGuard 설정 생성·다운로드·적용을 자동으로 시도합니다. 로그인 필요 시 Proton 로그인 화면에서 로그인만 하면 이어집니다.</small></div>
+<button class="primary" id="proton" disabled>Proton 설정 자동 받기</button>
+<small>현재 서버를 제외하고 표시된 부하가 가장 낮은 무료 서버의 설정을 받아 적용합니다. 로그인 후 파일명은 그대로 저장해 주세요.</small></div>
 <div class="card"><b>자동 우회 사이트</b><ul id="routes"></ul><button id="reset">학습 목록 초기화</button></div>
 <script src="popup.js"></script></body></html>

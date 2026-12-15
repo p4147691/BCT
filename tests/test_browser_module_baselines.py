@@ -31,6 +31,8 @@ class BrowserModuleBaselineTests(unittest.TestCase):
                     "extension/manifest.json",
                     "extension/popup.html",
                     "extension/popup.js",
+                    "extension/background.js",
+                    "extension/proton_auto.js",
                     "helper.py",
                     "launcher.py",
                     "validate_extension.py",
@@ -46,6 +48,14 @@ class BrowserModuleBaselineTests(unittest.TestCase):
         self.assertIsNotNone(node, "Node.js is required for the proxy popup regression suite")
         subprocess.run(
             [node, str(ROOT / "tests" / "test_proxy_popup.cjs")],
+            cwd=ROOT, check=True, timeout=20,
+        )
+
+    def test_proxy_free_server_selection(self) -> None:
+        import subprocess
+
+        subprocess.run(
+            ["node", str(ROOT / "tests" / "test_proxy_selection.cjs")],
             cwd=ROOT, check=True, timeout=20,
         )
 

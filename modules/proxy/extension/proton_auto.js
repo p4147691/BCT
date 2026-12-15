@@ -1,141 +1,106 @@
 (() => {
-  const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
-  const visible=(el)=>!!el && !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length);
-  const txt=(el)=>String((el&& (el.innerText||el.textContent))||"").replace(/\s+/g," ").trim();
-  const clickable=()=>[...document.querySelectorAll('button,a,[role="button"],label')].filter(visible);
-  const exactAll=(re,root=document)=>[...root.querySelectorAll('button,a,[role="button"],label')].filter(el=>visible(el)&&re.test(txt(el)));
-  const exact=(re,root=document)=>exactAll(re,root)[0]||null;
-  const contains=(re,root=document)=>[...root.querySelectorAll('button,a,[role="button"],label,h1,h2,h3,h4,div,span')].find(el=>visible(el)&&re.test(txt(el)));
+  const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+  const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+  const text = el => (el?.innerText || "").replace(/\s+/g," ").trim();
+  const label = input => Array.from(input.labels || [],text).join(" ");
+  const send = msg => chrome.runtime.sendMessage(msg);
+  const button = (root,re) => [...root.querySelectorAll("button,a,[role=button]")].find(el=>
+    visible(el) && !el.matches(":disabled,[aria-disabled=true]") && re.test(text(el)));
 
-  let createClicked=false;
-
-  async function progress(state,detail=""){
-    try{await chrome.runtime.sendMessage({type:"protonProgress",state:state,detail:detail});}catch(_){}
-  }
-  async function active(){
-    try{return await chrome.runtime.sendMessage({type:"getProtonJob"});}catch(_){return {active:false};}
-  }
-  function setNativeValue(input,value){
-    const proto=input instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
-    const descriptor=Object.getOwnPropertyDescriptor(proto,"value");
-    const setter=descriptor&&descriptor.set;
-    if(setter)setter.call(input,value);else input.value=value;
-    input.dispatchEvent(new Event("input",{bubbles:true}));
-    input.dispatchEvent(new Event("change",{bubbles:true}));
-  }
-  function wireguardContainer(){
-    const mark=contains(/WireGuard/i);
-    if(!mark)return null;
-    let cur=mark;
-    for(let i=0;cur&&i<8;i++,cur=cur.parentElement){
-      const t=txt(cur);
-      if(/WireGuard/i.test(t) && (cur.querySelector('input') || /Create|생성|Download|다운로드/i.test(t))) return cur;
+  function lowestLoad(rows,current) {
+    let best = null;
+    for (const row of rows) {
+      if (!visible(row)) continue;
+      const line = text(row);
+      const match = /^([A-Z]{2}-FREE#[1-9]\d*)\s+(\d{1,3}(?:\.\d+)?)\s*%/i.exec(line);
+      if (!match || /maintenance|offline|unavailable|점검|오프라인|사용 불가/i.test(line)) continue;
+      const target = match[1].toUpperCase(), load = Number(match[2]);
+      if (target === current || load > 100 || (best && best.load <= load)) continue;
+      const create = button(row,/^(생성|Create)$/i);
+      if (create) best = {target,load,create};
     }
-    return mark.parentElement||document;
+    return best;
   }
-  function downloadForNamedConfig(container){
-    const named=[...container.querySelectorAll('*')].filter(el=>visible(el)&&/^Chrome-Auto-Proxy(?:\s|$)/i.test(txt(el))&&txt(el).length<160);
-    for(const el of named.reverse()){
-      let cur=el;
-      for(let i=0;cur&&i<7;i++,cur=cur.parentElement){
-        const b=exact(/^(다운로드|Download)$/i,cur);
-        if(b)return b;
+
+  function downloadFor(job) {
+    for (const card of document.querySelectorAll("details,[role=dialog]")) {
+      const summary = card.querySelector("summary");
+      const heading = text(summary || card).split(" ");
+      if (!heading.includes(job.label)) continue;
+      if (summary && !card.open) {
+        if (visible(summary)) summary.click();
+        return null;
       }
+      if (!text(card).split(/[^a-z0-9#-]+/i).includes(job.target)) continue;
+      return button(card,/^(다운로드|Download)$/i);
     }
-    const all=exactAll(/^(다운로드|Download)$/i,container);
-    return all.length?all[all.length-1]:null;
+    return null;
   }
 
-  async function run(){
-    const gate=await active();
-    if(!gate||!gate.active)return;
-
-    for(let round=0;round<160;round++){
-      const g=await active();
-      if(!g||!g.active)return;
-
-      const body=txt(document.body);
-      if((document.querySelector('input[type="password"]') || /Sign in to Proton|Proton에 로그인|로그인.*Proton/i.test(body)) && !/WireGuard/i.test(body)){
-        await progress("login_required","로그인 후 자동으로 계속됩니다");
-        return;
-      }
-
-      const container=wireguardContainer();
-      if(container){
-        if(createClicked){
-          const dl=downloadForNamedConfig(container);
-          if(dl){
-            await progress("downloading","새 WireGuard 설정 파일 다운로드 중");
-            dl.click();
-            return;
-          }
-          await progress("creating","설정 생성 완료를 기다리는 중");
-          await sleep(900);
+  async function run() {
+    let startedAt, emptyRounds = 0, stable = "", lastState = "";
+    async function progress(state,detail,extra={}) {
+      lastState = state;
+      const result = await send({type:"protonProgress",startedAt,state,detail,...extra});
+      return result?.active && result.state === state;
+    }
+    const stop = detail=>progress("stopped",detail);
+    try {
+      for (let round=0; round<160; round++) {
+        if (round) await sleep(800);
+        const gate = await send({type:"getProtonJob"});
+        const job = gate?.job;
+        if (!gate?.active || !job?.label || (startedAt && startedAt !== job.startedAt)) return;
+        startedAt = job.startedAt;
+        if (["downloading","importing"].includes(job.state)) return;
+        if (job.target) {
+          const download = downloadFor(job);
+          if (!download) continue;
+          if (await progress("downloading",job.target + " · " + job.load + "%")) download.click();
+          return;
+        }
+        if (document.querySelector('input[type="password"]')) {
+          if (lastState !== "login_required") await progress("login_required","로그인 후 자동으로 계속됩니다");
           continue;
         }
-
-        const inputs=[...container.querySelectorAll('input[type="text"],input:not([type])')].filter(visible);
-        if(inputs.length){
-          await progress("configuring","WireGuard 설정 준비 중");
-          const target=inputs.find(i=>/device|certificate|기기|증명서/i.test((i.getAttribute("placeholder")||"")+" "+(i.getAttribute("aria-label")||""))) || inputs[0];
-          setNativeValue(target,"Chrome-Auto-Proxy");
-
-          const win=exact(/^Windows$/i,container);
-          if(win)win.click();
-
-          let create=null;
-          const nl=[...container.querySelectorAll('*')].find(el=>visible(el)&&/NL-FREE#/i.test(txt(el))&&txt(el).length<100);
-          if(nl){
-            let cur=nl;
-            for(let i=0;cur&&i<7;i++,cur=cur.parentElement){
-              const b=exact(/^(생성|Create)$/i,cur);
-              if(b){create=b;break;}
-            }
-          }
-          if(!create){
-            const free=[...container.querySelectorAll('*')].find(el=>visible(el)&&/(무료 서버 구성|Free server configuration)/i.test(txt(el))&&txt(el).length<220);
-            if(free){
-              let cur=free;
-              for(let i=0;cur&&i<6;i++,cur=cur.parentElement){
-                const b=exact(/^(생성|Create)$/i,cur);
-                if(b){create=b;break;}
-              }
-            }
-          }
-          if(!create)create=exact(/^(생성|Create)$/i,container);
-          if(create){
-            createClicked=true;
-            await progress("creating","무료 WireGuard 설정 생성 중");
-            create.click();
-            await sleep(1400);
-            continue;
-          }
+        const input = [...document.querySelectorAll('input[type="text"],input:not([type])')].find(i=>
+          visible(i) && /기기|증명서|인증서|device|certificate/i.test(label(i)+" "+i.placeholder));
+        if (!input) {
+          const downloads = button(document,/^(다운로드|Downloads)$/i);
+          if (location.pathname === "/" && downloads?.tagName === "A") downloads.click();
+          continue;
         }
+        if (lastState !== "configuring" && !(await progress("configuring","다른 무료 서버의 부하를 비교하는 중"))) return;
+        if (input.value !== job.label) {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,job.label);
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+          input.dispatchEvent(new Event("change",{bubbles:true}));
+          continue;
+        }
+        // The OpenVPN form below WireGuard has a second set of radios and Download rows.
+        const radios = [...document.querySelectorAll('input[type="radio"]')];
+        const win = radios.find(r=>/^Windows$/i.test(label(r)));
+        const free = radios.find(r=>/^(무료 서버 구성|Free server configuration)/i.test(label(r)));
+        const unchecked = [win,free].find(r=>r && !r.checked && !r.disabled);
+        if (unchecked) { unchecked.click(); continue; }
+        const pick = lowestLoad(document.querySelectorAll("tr,[role=row]"),job.current);
+        if (!pick) {
+          stable = "";
+          if (++emptyRounds >= 10) return stop("부하를 확인할 수 있는 다른 무료 서버가 없어 기존 설정을 유지했습니다.");
+          continue;
+        }
+        emptyRounds = 0;
+        if (stable !== pick.target) { stable = pick.target; continue; }
+        const {target,load} = pick;
+        if (!(await progress("creating",target + " · " + load + "%",{target,load}))) return;
+        if (!visible(pick.create) || input.value !== job.label) return stop("목록이 바뀌어 서버 선택을 중단했습니다.");
+        pick.create.click();
       }
-
-      const wg=exact(/WireGuard.*(구성|설정|configuration)/i) || exact(/^WireGuard$/i);
-      if(wg){
-        await progress("navigating","WireGuard 설정 화면으로 이동");
-        wg.click();
-        await sleep(1000);
-        continue;
-      }
-
-      const downloads=clickable().find(el=>/^(다운로드|Downloads)$/i.test(txt(el)));
-      if(downloads){
-        await progress("navigating","다운로드 메뉴로 이동");
-        downloads.click();
-        await sleep(1000);
-        continue;
-      }
-
-      await sleep(900);
+      return stop("Proton 설정을 확인하지 못했습니다. 기존 설정을 유지했습니다.");
+    } catch {
+      if (startedAt) await stop("자동 설정 중 오류가 발생했습니다.").catch(()=>{});
     }
-
-    await progress("manual_required","자동 생성 버튼을 찾지 못했습니다. 열린 Proton 화면에서 WireGuard 설정을 한 번 생성해 주세요.");
   }
 
-  run().catch(async e=>{
-    await progress("manual_required",String(e));
-  });
+  return run();
 })();

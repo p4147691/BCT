@@ -71,11 +71,77 @@ async function setJob(patch) {
   await chrome.storage.local.set({protonJob:next});
   return next;
 }
-async function startProtonJob() {
-  const startedAt = Date.now();
-  const tab = await chrome.tabs.create({url:"https://account.protonvpn.com/",active:true});
-  return await setJob({active:true,state:"opening",detail:"Proton 계정 페이지 여는 중",startedAt:startedAt,tabId:tab.id});
+const PROTON_ORIGIN = "https://account.protonvpn.com";
+const FREE_ID = /^[A-Z]{2}-FREE#[1-9]\d*$/;
+function fresh(job) {
+  return !!job?.active && Date.now() - job.startedAt < JOB_TTL_MS;
 }
+async function currentServer() {
+  const live = await helperStatus();
+  if (live.state === "needs_config" && !live.proxy_alive) return "";
+  const id = String(live.config?.server || "").trim().toUpperCase();
+  return FREE_ID.test(id) ? id : null;
+}
+async function stopSelection(detail) {
+  return setJob({active:false,state:"stopped",detail});
+}
+
+// Serialize button, content-script and download events across asynchronous storage calls.
+let pending = Promise.resolve();
+function enqueue(fn) {
+  const next = pending.then(fn);
+  pending = next.catch(()=>{});
+  return next;
+}
+async function startProtonJob() {
+  const old = await getJob();
+  if (fresh(old)) {
+    if (old.state === "importing") return old;
+    const existing = await chrome.tabs.get(old.tabId).catch(()=>null);
+    if (existing?.url?.startsWith(PROTON_ORIGIN + "/") || existing?.pendingUrl?.startsWith(PROTON_ORIGIN + "/")) {
+      await chrome.tabs.update(old.tabId,{active:true});
+      return old;
+    }
+  }
+  const current = await currentServer();
+  const startedAt = Date.now();
+  const job = {active:true,state:"opening",detail:"Proton 계정 페이지 여는 중",startedAt,
+    updatedAt:startedAt,current,label:"BCT-"+startedAt.toString(36)};
+  if (current === null) {
+    Object.assign(job,{active:false,state:"stopped",detail:"현재 서버를 확인할 수 없어 기존 설정을 유지했습니다."});
+  } else {
+    const tab = await chrome.tabs.create({url:PROTON_ORIGIN + "/downloads",active:true});
+    job.tabId = tab.id;
+  }
+  await chrome.storage.local.set({protonJob:job});
+  return job;
+}
+
+async function handleProton(msg, sender) {
+  const job = await getJob();
+  if (!fresh(job) || !job.label || job.tabId !== sender.tab?.id ||
+      sender.origin !== PROTON_ORIGIN || sender.frameId !== 0) return {active:false};
+  if (msg.type === "getProtonJob") return {active:true,job};
+  if (job.startedAt !== msg.startedAt || job.state === "importing") return {active:false};
+  if (msg.state === "stopped") return stopSelection(msg.detail);
+  if (msg.state === "creating") {
+    if (job.target) return {active:false};
+    if (!FREE_ID.test(msg.target) || msg.target === job.current ||
+        !Number.isFinite(msg.load) || msg.load < 0 || msg.load > 100 ||
+        await currentServer() !== job.current) {
+      return stopSelection("서버 정보를 다시 확인해 주세요. 기존 설정을 유지했습니다.");
+    }
+    return setJob({state:"creating",target:msg.target,load:msg.load,detail:msg.detail});
+  }
+  if (msg.state === "downloading" && job.state === "creating" && job.target) {
+    return setJob({state:"downloading",detail:msg.detail});
+  }
+  if (!job.target && ["login_required","configuring"].includes(msg.state)) {
+    return setJob({state:msg.state,detail:msg.detail});
+  }
+  return {active:false};
+}
+
 async function learnRoute(host) {
   host = normalizeHost(host);
   if (!host || isProtected(host)) return false;
@@ -109,43 +175,61 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const results = await Promise.all([
         helperStatus(), getRoutes(), getJob(), chrome.proxy.settings.get({incognito:false})
       ]);
-      return {ok:true,helper:results[0],routes:results[1],job:results[2],proxyControl:results[3].levelOfControl};
+      return {ok:true,loadSelection:true,helper:results[0],routes:results[1],job:results[2],proxyControl:results[3].levelOfControl};
     }
-    if (msg && msg.type === "startProtonDownload") return await startProtonJob();
-    if (msg && msg.type === "getProtonJob") {
-      const job = await getJob();
-      return {active:!!(job && job.active) && Date.now()-Number(job.startedAt||0)<JOB_TTL_MS && (!job.tabId || job.tabId===sender.tab?.id),job:job};
+    if (msg?.type === "startProtonDownload" && sender.url === chrome.runtime.getURL("popup.html")) {
+      return enqueue(startProtonJob);
     }
-    if (msg && msg.type === "protonProgress") {
-      const job = await getJob();
-      if (job && job.active && (!job.tabId || job.tabId===sender.tab?.id)) {
-        return await setJob({state:String(msg.state||"working"),detail:String(msg.detail||"")});
-      }
-      return job;
+    if (msg?.type === "getProtonJob" || msg?.type === "protonProgress") {
+      return enqueue(()=>handleProton(msg,sender));
     }
     return {ok:false};
   })().then(sendResponse).catch((e)=>sendResponse({ok:false,error:String(e)}));
   return true;
 });
 
+// A popup loaded from updated files may still be talking to the old unpacked worker.
+chrome.runtime.onInstalled.addListener(({reason})=>{
+  if (reason !== "update") return;
+  enqueue(async()=>{
+    const {loadSelectionClick} = await chrome.storage.local.get("loadSelectionClick");
+    if (!loadSelectionClick) return;
+    await chrome.storage.local.remove("loadSelectionClick");
+    const age = Date.now() - loadSelectionClick;
+    if (age >= 0 && age < 15000) await startProtonJob();
+  }).catch(()=>{});
+});
+
+function matchesDownload(job,item) {
+  if (!item || !job.target || !job.label || !/^BCT-[a-z0-9]+$/.test(job.label)) return false;
+  if (!FREE_ID.test(job.target) || job.target === job.current) return false;
+  const expected = job.label + "-" + job.target.replace("#","-");
+  const file = String(item.filename || "").split(/[\\/]/).pop();
+  return new RegExp("^" + expected + "(?: \\(\\d+\\))?\\.conf$", "i").test(file) &&
+    [item.url,item.finalUrl,item.referrer].some(url=>{
+      try { return new URL(url).origin === PROTON_ORIGIN; } catch { return false; }
+    });
+}
 chrome.downloads.onChanged.addListener((delta) => {
-  if (!delta.state || delta.state.current !== "complete") return;
-  (async () => {
+  if (delta.state?.current !== "complete") return;
+  enqueue(async () => {
     const job = await getJob();
-    if (!job || !job.active || Date.now()-Number(job.startedAt||0) >= JOB_TTL_MS) return;
-    const items = await chrome.downloads.search({id:delta.id});
-    const item = items[0];
-    if (!item || !String(item.filename||"").toLowerCase().endsWith(".conf")) return;
+    if (!fresh(job) || job.state !== "downloading") return;
+    const [item] = await chrome.downloads.search({id:delta.id});
+    if (!matchesDownload(job,item)) return;
+    if (await currentServer() !== job.current) {
+      return stopSelection("현재 연결이 달라져 새 설정을 적용하지 않았습니다.");
+    }
     await setJob({state:"importing",detail:"다운로드한 Proton 설정을 적용하는 중"});
     try {
-      const result = await helper("/import",{method:"POST",body:JSON.stringify({path:item.filename})});
-      await setJob({active:false,state:"ready",detail:"새 Proton 설정 적용 완료",result:result});
+      await helper("/import",{method:"POST",body:JSON.stringify({path:item.filename})});
+      await setJob({active:false,state:"ready",detail:"새 Proton 설정 적용 완료"});
       await updateBadge();
       if (job.tabId) chrome.tabs.remove(job.tabId).catch(()=>{});
     } catch (e) {
       await setJob({active:false,state:"error",detail:String(e)});
     }
-  })().catch(()=>{});
+  }).catch(()=>{});
 });
 
 chrome.webRequest.onHeadersReceived.addListener(

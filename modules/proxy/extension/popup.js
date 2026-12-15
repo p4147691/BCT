@@ -34,13 +34,18 @@ function showJob(job) {
     $("job").textContent = jobText(job);
     return;
   }
+  if (job.state === "stopped") {
+    $("job").textContent = job.detail;
+    return;
+  }
   if (job.state === "error") {
     const code = /['"]?http['"]?\s*:\s*([1-5]\d\d)\b/.exec(job.detail || "");
     const reason = code ? " (HTTP " + code[1] + ")" : "";
     $("job").textContent = "이전 설정 적용 실패" + reason + " · 현재 상태는 위에서 확인하세요.";
     return;
   }
-  $("job").textContent = job.state === "ready" ? "설정 적용 완료" :
+  $("job").textContent = job.state === "ready" ?
+    "설정 적용 완료" + (job.target ? " · " + job.target + " (선택 당시 " + job.load + "%)" : "") :
     job.active ? "설정 대기 시간 만료" : "설정 작업 종료";
 }
 
@@ -62,6 +67,7 @@ async function render(){
   if (!s?.ok) throw new Error("STATUS_UNAVAILABLE");
   showConnection(s);
   showJob(s.job);
+  $("proton").disabled = false;
   const list=$("routes"); list.textContent="";
   for(const d of (s.routes||[])){
     const li=document.createElement("li");
@@ -70,8 +76,23 @@ async function render(){
   }
 }
 $("proton").addEventListener("click",async()=>{
-  await call({type:"startProtonDownload"});
-  window.close();
+  $("proton").disabled = true;
+  try {
+    const status = await call({type:"status"});
+    if (!status?.ok) throw new Error();
+    if (!status.loadSelection) {
+      await chrome.storage.local.set({loadSelectionClick:Date.now()});
+      chrome.runtime.reload();
+      return;
+    }
+    const job = await call({type:"startProtonDownload"});
+    if (job?.active) return window.close();
+    if (job?.state !== "stopped") throw new Error();
+    showJob(job);
+  } catch {
+    $("job").textContent = "자동 받기를 시작하지 못했습니다.";
+  }
+  $("proton").disabled = false;
 });
 $("reset").addEventListener("click",async()=>{
   await chrome.storage.local.set({routedDomains:["f95zone.to"]});
