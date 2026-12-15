@@ -17,10 +17,11 @@ const local = {
   async set(p){Object.assign(data,p)},
   async remove(k){delete data[k]}
 };
+let applied;
 const chrome = {
-  runtime, storage:{local,onChanged:sink},webRequest:{onHeadersReceived:sink},
+  runtime, storage:{local,session:local,onChanged:sink},webRequest:{onHeadersReceived:sink},
   action:{async setBadgeText(){},async setTitle(){}},
-  proxy:{settings:{async get(){return {levelOfControl:"controlled_by_this_extension"}},async set(){}},onProxyError:sink},
+  proxy:{settings:{async get(){return {levelOfControl:"controlled_by_this_extension",value:applied}},async set({value}){applied=value}},onProxyError:sink},
   tabs:{async create(){opened++;return {id:7}}, async get(){return {url:origin+"/downloads"}},async update(){},async remove(){}},
   downloads:{onChanged:handler(),async search(){return [item]}}
 };
@@ -72,16 +73,17 @@ async function runPage(rows) {
     getComputedStyle:()=>({visibility:"visible"}),setTimeout:f=>f()
   });
 }
-async function popupClick(legacy) {
+async function popupClick(legacy,action="proton") {
   const nodes={};
   for (const [,id] of read("popup.html").matchAll(/id="([^"]+)"/g)) {
     nodes[id]={addEventListener(_,fn){this.click=fn},appendChild(){}};
   }
   await vm.runInNewContext(read("popup.js"),{
-    chrome:{storage:{local},runtime:{sendMessage:async m=>legacy?{ok:true}:send(m,{url:popup}),reload(){reloads++}}},
+    setTimeout:()=>1,clearTimeout(){},
+    chrome:{storage:{local},runtime:{sendMessage:async m=>legacy?{ok:true,proxyControl:"controlled_by_this_extension"}:send(m,{url:popup}),reload(){reloads++}}},
     document:{getElementById:id=>nodes[id],createElement:()=>({})},window:{close(){}}
   });
-  await nodes.proton.click();
+  await nodes[action].click();
   return nodes;
 }
 (async()=>{
@@ -133,6 +135,35 @@ async function popupClick(legacy) {
   assert.match((await popupClick(false)).job.textContent,/현재 서버/);
   assert.equal(opened,3);
   console.log("PASS: popup update, tab ownership, duplicate click, ranking, exclusions, download matching, server change, empty and unknown states");
+  data.routedDomains = ["f95zone.to","other.example"];
+  await popupClick(true,"direct");
+  runtime.onInstalled.emit({reason:"update"});
+  await drain();
+  assert.equal(data.directClick,undefined);
+  assert.equal(opened,3);
+  const until=data.f95DirectUntil;
+  assert.ok(until>Date.now() && until<=Date.now()+300000);
+  const proxy="SOCKS5 127.0.0.1:25344; DIRECT";
+  function resolveAt(host,now) {
+    return vm.runInNewContext(applied.pacScript.data+"; FindProxyForURL('',host)",{
+      host,Date:{now:()=>now},isPlainHostName:h=>!h.includes("."),dnsDomainIs:(h,d)=>h.endsWith(d)
+    });
+  }
+  assert.equal(resolveAt("f95zone.to",until-300000),"DIRECT");
+  assert.equal(resolveAt("WWW.F95ZONE.TO",until-1),"DIRECT");
+  assert.equal(resolveAt("f95zone.to",until),proxy);
+  assert.equal(resolveAt("f95zone.to",until-300001),proxy);
+  assert.equal(resolveAt("other.example",until-1),proxy);
+  assert.equal(resolveAt("unrelated.example",until-1),"DIRECT");
+  assert.equal((await send({type:"temporaryDirect",enable:false})).ok,false);
+  assert.equal(data.f95DirectUntil,until);
+  await popupClick(false,"direct");
+  assert.equal(resolveAt("f95zone.to",until-1),proxy);
+  assert.deepEqual(data.routedDomains,["f95zone.to","other.example"]);
+  await popupClick(false,"direct");
+  assert.equal(resolveAt("f95zone.to",Date.now()),"DIRECT");
+  await popupClick(false,"direct");
+  console.log("PASS: user-click start, scope, deadline, early restore, learned routes unchanged");
   if(process.argv[3]){
     server="NL-FREE#102";
     const records=JSON.parse(readFileSync(process.argv[3],"utf8").replace(/^\uFEFF/,""));

@@ -62,10 +62,41 @@ function showConnection(s) {
     server ? "Proton · " + server : "로컬 프록시 정상";
 }
 
+let directUntil = 0, timer;
+function showDirect(until,controlled) {
+  directUntil = until || 0;
+  const active = directUntil > Date.now();
+  $("direct").disabled = !controlled;
+  $("direct").textContent = active ? "F95Zone 프록시 지금 복원" : "F95Zone만 5분간 직접 연결";
+  $("directInfo").textContent = active && controlled ?
+    "직접 연결 중 · " + new Date(directUntil).toLocaleTimeString("ko-KR",{hour12:false}) + " 자동 복원" :
+    "직접 연결 중에는 이 사이트에 실제 IP가 표시될 수 있습니다.";
+  if (timer) clearTimeout(timer);
+  if (active) timer = setTimeout(()=>showDirect(0,controlled),directUntil-Date.now()+20);
+}
+$("direct").addEventListener("click",async()=>{
+  $("direct").disabled = true;
+  try {
+    const status = await call({type:"status"});
+    if (status?.proxyControl !== "controlled_by_this_extension") throw new Error();
+    if (status.until === undefined) {
+      await chrome.storage.local.set({directClick:Date.now()});
+      chrome.runtime.reload();
+      return;
+    }
+    const result = await call({type:"temporaryDirect",enable:!directUntil});
+    if (!result?.ok) throw new Error();
+    showDirect(result.until,true);
+  } catch {
+    $("directInfo").textContent = "설정을 확인하지 못했습니다. 팝업을 다시 열어 주세요.";
+  }
+});
+
 async function render(){
   const s=await call({type:"status"});
   if (!s?.ok) throw new Error("STATUS_UNAVAILABLE");
   showConnection(s);
+  showDirect(s.until,s.proxyControl === "controlled_by_this_extension");
   showJob(s.job);
   $("proton").disabled = false;
   const list=$("routes"); list.textContent="";

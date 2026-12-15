@@ -25,11 +25,20 @@ async function getRoutes() {
   const routes = Array.isArray(data.routedDomains) ? data.routedDomains : DEFAULT_ROUTES;
   return [...new Set(routes.map(normalizeHost).filter(Boolean))];
 }
-function buildPac(routes) {
+const DIRECT_MS = 5 * 60 * 1000;
+async function temporaryUntil() {
+  const {f95DirectUntil} = await chrome.storage.session.get("f95DirectUntil");
+  const remaining = f95DirectUntil - Date.now();
+  return Number.isSafeInteger(f95DirectUntil) && remaining > 0 && remaining <= DIRECT_MS ? f95DirectUntil : 0;
+}
+function buildPac(routes,until=0) {
   const encoded = JSON.stringify(routes);
   return "function FindProxyForURL(url, host) {" +
     " host=String(host||'').toLowerCase(); var routes=" + encoded + ";" +
     " if (isPlainHostName(host)||host==='localhost'||host==='127.0.0.1') return 'DIRECT';" +
+    // The deadline is enforced on each resolution even with the MV3 worker asleep.
+    (until ? " if ((host==='f95zone.to'||dnsDomainIs(host,'.f95zone.to'))" +
+      " && Date.now()<" + until + " && Date.now()>=" + (until-DIRECT_MS) + ") return 'DIRECT';" : "") +
     " for(var i=0;i<routes.length;i++){var d=routes[i];if(host===d||dnsDomainIs(host,'.'+d)) return '" + PROXY_RESULT + "';}" +
     " return 'DIRECT';}";
 }
@@ -58,8 +67,28 @@ async function updateBadge() {
 }
 async function applyProxy() {
   const routes = await getRoutes();
-  await chrome.proxy.settings.set({value:{mode:"pac_script",pacScript:{data:buildPac(routes)}},scope:"regular"});
+  const data = buildPac(routes,await temporaryUntil());
+  await chrome.proxy.settings.set({value:{mode:"pac_script",pacScript:{data}},scope:"regular"});
   await updateBadge();
+  return data;
+}
+async function setTemporaryDirect(enable) {
+  const control = await chrome.proxy.settings.get({incognito:false});
+  if (control.levelOfControl !== "controlled_by_this_extension") return {ok:false};
+  const until = enable ? Date.now()+DIRECT_MS : 0;
+  await chrome.storage.session.set({f95DirectUntil:until});
+  try {
+    const data = await applyProxy();
+    const actual = await chrome.proxy.settings.get({incognito:false});
+    if (actual.levelOfControl !== "controlled_by_this_extension" || actual.value?.pacScript?.data !== data) {
+      throw new Error("PROXY_SETTING_NOT_CONFIRMED");
+    }
+    return {ok:true,until};
+  } catch (e) {
+    await chrome.storage.session.remove("f95DirectUntil");
+    await applyProxy();
+    throw e;
+  }
 }
 async function getJob() {
   const data = await chrome.storage.local.get("protonJob");
@@ -163,10 +192,10 @@ async function canReload(host) {
   return true;
 }
 
-chrome.runtime.onInstalled.addListener(() => { applyProxy().catch(()=>{}); updateBadge().catch(()=>{}); });
-chrome.runtime.onStartup.addListener(() => { applyProxy().catch(()=>{}); updateBadge().catch(()=>{}); });
+chrome.runtime.onInstalled.addListener(() => { enqueue(applyProxy).catch(()=>{}); updateBadge().catch(()=>{}); });
+chrome.runtime.onStartup.addListener(() => { enqueue(applyProxy).catch(()=>{}); updateBadge().catch(()=>{}); });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.routedDomains) applyProxy().catch(()=>{});
+  if (area === "local" && changes.routedDomains) enqueue(applyProxy).catch(()=>{});
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -175,7 +204,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const results = await Promise.all([
         helperStatus(), getRoutes(), getJob(), chrome.proxy.settings.get({incognito:false})
       ]);
-      return {ok:true,loadSelection:true,helper:results[0],routes:results[1],job:results[2],proxyControl:results[3].levelOfControl};
+      return {ok:true,loadSelection:true,until:await temporaryUntil(),helper:results[0],routes:results[1],job:results[2],proxyControl:results[3].levelOfControl};
+    }
+    if (msg?.type === "temporaryDirect" && sender.url === chrome.runtime.getURL("popup.html") &&
+        typeof msg.enable === "boolean") {
+      return enqueue(()=>setTemporaryDirect(msg.enable));
     }
     if (msg?.type === "startProtonDownload" && sender.url === chrome.runtime.getURL("popup.html")) {
       return enqueue(startProtonJob);
@@ -192,6 +225,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(({reason})=>{
   if (reason !== "update") return;
   enqueue(async()=>{
+    const {directClick} = await chrome.storage.local.get("directClick");
+    if (directClick) {
+      await chrome.storage.local.remove("directClick");
+      const age = Date.now() - directClick;
+      if (age >= 0 && age < 15000) return setTemporaryDirect(true);
+    }
     const {loadSelectionClick} = await chrome.storage.local.get("loadSelectionClick");
     if (!loadSelectionClick) return;
     await chrome.storage.local.remove("loadSelectionClick");
@@ -247,5 +286,5 @@ chrome.webRequest.onHeadersReceived.addListener(
 );
 chrome.proxy.onProxyError.addListener(()=>{ updateBadge().catch(()=>{}); });
 
-applyProxy().catch(()=>{});
+enqueue(applyProxy).catch(()=>{});
 updateBadge().catch(()=>{});
