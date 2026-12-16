@@ -53,10 +53,13 @@ function showConnection(s) {
   const helper = s.helper || {};
   const controlled = s.proxyControl === "controlled_by_this_extension";
   const good = controlled && helper.ok && helper.proxy_alive;
-  $("state").textContent = good ? "● 자동 우회 활성" : "● 확인 필요";
+  $("state").textContent = good ? "● BCT 프록시 연결 정상" : "● 확인 필요";
   $("state").className = good ? "ok" : "bad";
   const server = helper.config?.server;
-  $("helper").textContent = !controlled ? "이 확장이 Chrome 프록시를 제어하지 않습니다." :
+  $("helper").textContent = s.proxyControl === "controlled_by_other_extensions" ? "다른 확장이 Chrome 프록시를 제어 중입니다." :
+    s.proxyControl === "not_controllable" ? "Chrome 설정 또는 정책으로 프록시를 제어할 수 없습니다." :
+    s.proxyControl === "controllable_by_this_extension" ? "BCT가 제어할 수 있지만 현재 Chrome 프록시를 제어하지 않습니다." :
+    !controlled ? "Chrome 프록시 제어 상태를 확인할 수 없습니다." :
     !helper.proxy_alive ? "로컬 프록시 연결을 확인할 수 없습니다." :
     !helper.ok ? "프록시 실행 중 · 연결 점검 필요" :
     server ? "Proton · " + server : "로컬 프록시 정상";
