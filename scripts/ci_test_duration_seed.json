@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "source": "bounded GitHub-hosted Windows calibration from PR 329; optional cache overrides matching IDs",
+  "source": "Windows runner calibration from BCT CI run 49670899280 for six deployment and recovery cases; remaining values retain the PR 329 calibration",
   "tests": {
-    "test_deployment_service.DeploymentServiceTests.test_new_release_restarts_and_broken_release_rolls_back": 35.980561,
+    "test_deployment_service.DeploymentServiceTests.test_new_release_restarts_and_broken_release_rolls_back": 77.833,
     "test_deployment_service.DeploymentServiceTests.test_deploy_duplicate_restart_stop_and_start": 25.983497,
     "test_deployment_service.DeploymentServiceTests.test_profile_file_addition_allows_upgrade_but_new_release_is_exact": 24.787913,
     "test_deployment_service.DeploymentServiceTests.test_reconciliation_mismatch_keeps_original_claim": 22.25951,
     "test_deployment_service.DeploymentServiceTests.test_exact_unknown_deploy_can_be_reconciled_from_live_state": 15.72345,
-    "test_deployment_service.DeploymentServiceTests.test_stale_deploy_and_fingerprint_mismatch_fail_closed": 14.857348,
-    "test_deployment_service.DeploymentServiceTests.test_rollback_reconciliation_releases_only_verified_previous_live_state": 14.746623,
+    "test_deployment_service.DeploymentServiceTests.test_stale_deploy_and_fingerprint_mismatch_fail_closed": 48.765,
+    "test_deployment_service.DeploymentServiceTests.test_rollback_reconciliation_releases_only_verified_previous_live_state": 26.329,
     "test_orchestration.OrchestrationTests.test_inspector_rejects_legacy_result_cache_as_incomplete_receipt": 11.356015,
     "test_rcc_native_pipe_acl_windows.RccNativePipeAclWindowsTests.test_first_listener_creation_failure_has_no_ready_ack": 9.815615,
     "test_orchestration.OrchestrationTests.test_finished_unknown_without_receipt_still_allows_new_work": 9.269032,
@@ -99,8 +99,8 @@
     "test_orchestration.OrchestrationTests.test_reconcile_recovers_confirmed_unavailable_terminal_without_resend": 1.848088,
     "test_orchestration.OrchestrationTests.test_takeover_is_independent_of_unrelated_unknown_claim": 1.832602,
     "test_claim_reconciliation.ReadOnlyClaimReconciliationTests.test_execute_createprocess_file_not_found_is_proven_no_effect": 1.811554,
-    "test_rcc_integration.RccIntegrationTests.test_reconciliation_without_terminal_receipt_keeps_original_claim": 1.792668,
-    "test_orchestration.OrchestrationTests.test_first_confirmed_unapplied_binding_releases_instance_claim": 1.747505,
-    "test_rcc_delivery_feature.DeliveryFeatureTests.test_delivery_cancel_rejects_after_submit_before_host_call": 1.736572
+    "test_deployment_service.DeploymentServiceTests.test_external_maintenance_controls_real_isolated_core": 30.932,
+    "test_deployment_service.DeploymentServiceTests.test_external_maintenance_waits_for_gated_loop_schema_initialization": 31.694,
+    "test_deployment_service.DeploymentServiceTests.test_deployment_uses_clean_linked_worktree_at_exact_canonical_main": 35.025
   }
 }
