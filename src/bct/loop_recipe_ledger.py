@@ -92,6 +92,12 @@ class LoopRecipeLedger:
                     response_sha256 TEXT,
                     PRIMARY KEY(loop_id, turn)
                 );
+                CREATE TABLE IF NOT EXISTS loop_recipe_route_holds (
+                    watch_id TEXT PRIMARY KEY REFERENCES loop_recipe_turns(watch_id),
+                    reason TEXT NOT NULL,
+                    checks INTEGER NOT NULL,
+                    checked_at REAL NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS loop_recipe_turns_due
                     ON loop_recipe_turns(due_at, watch_id) WHERE due_at IS NOT NULL;
                 CREATE UNIQUE INDEX IF NOT EXISTS loop_recipe_turns_active_target

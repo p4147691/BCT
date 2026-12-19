@@ -133,6 +133,17 @@ result, or block when the remaining step requires intervention. Completion
 requires full reviewed coverage and fresh passing receipts for the conditions.
 The manager judges whether the evidence actually satisfies the request.
 
+### Exact owner route unavailable before a solo send
+
+During a solo turn's send preparation, a strict route failure preserves the
+reason and the reserved Watch/send identifiers on the existing turn. One
+automatic recheck is allowed; if the same turn still cannot resolve its exact
+route it has no scheduled retry. An explicit recheck must use the exact existing
+owner and turn, with an empty instruction and the existing topology/claim
+checks. Receipt reconciliation still runs before a send: an unavailable route
+is never evidence to resend. This does not bind an unkeyed Dot tab or authorize
+intake from voice transcripts.
+
 ### Opt-in guarded projects in the solo Loop
 
 New scoped projects can set `plan.project_contract` on `start_solo`, with

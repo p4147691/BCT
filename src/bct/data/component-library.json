@@ -1,6 +1,6 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "6fb3e1dbac383637b72c23dc0f2fb0e62762a678fa91b73b7db8286fd7eedae6",
+  "source_fingerprint": "cdd6454273775f344339344ff3986ea1a40b0dc848ef82767b181d6a03e8c7d9",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "b7e17ce5663474c892b2852e193ded35800a13c95f397cbe3850bedd37d699ef",
     "docs/component-library.v1.json": "4e7099cdfe4e329b100b18b11fc364ba4cdb3b38a448fc1d390569f3695f6a69",
@@ -55,7 +55,7 @@
     "src/bct/loop_evidence.py": "df24fa1c2689b6f10df3bb53c9d17d17ce88a161d18d204b592ccbfe21dc95a6",
     "src/bct/loop_recipe_assembly.py": "dfac063ef8ad89770225e9d4e86f98743eef6cda05a6f63f81e3b32928b55078",
     "src/bct/loop_recipe_contracts.py": "569f7b75889198643c577668674690fd6bd9e38fd9ab71dc8ad835b287485941",
-    "src/bct/loop_recipe_ledger.py": "058bfbd090fe823f4910e54baa659ad06e1f39ae820f9c632b1a7911b9706fb8",
+    "src/bct/loop_recipe_ledger.py": "6e7d4bf5f50cd607fa2ad2811aad6eabb4daa896190a284c276cddadaaf07611",
     "src/bct/loop_result.py": "c7447cf96bf7ad820a7044fb7c13511a68f3bb32d92547e957ac1110f15feb16",
     "src/bct/loop_review_receipts.py": "492d7eecf6987f677f3ed48b2e5220ae17a40e8f9b3f45442ba4c5149fd5db6f",
     "src/bct/loop_self_continuation.py": "5e0bd46876278c27e87e0c716f38702cc608229e018abc128d47f5076d661851",
@@ -66,7 +66,7 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "d44ac8dc78dbae4c3a2ff17e502fea70c5436abf4bfbd09e4918d34a3980f9e0",
+    "src/bct/loop_turns.py": "d484c8b050bc9761edd5f1e9b6f97d5bce5392ef29e4c5cef3dc53ce43aed7fc",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
     "src/bct/mcp_server.py": "c935558146c1a80945128695c1937f5956c596b776b50605f4962c16ca0e7d27",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",

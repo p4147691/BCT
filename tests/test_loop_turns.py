@@ -1030,6 +1030,46 @@ class LoopTurnTests(unittest.TestCase):
         self.assertEqual([call[1]["command"] for call in self.ops.calls],
                          ["send-delayed-message", "send-delayed-message", "send-message"])
 
+    def test_solo_route_loss_keeps_existing_watch_receipt_without_replay(self):
+        self.decision(1, OWNER, "continue")
+        self.reply(1, OWNER)
+        execute = self.runner._execute
+
+        def pause_before_send(work, operation_id, arguments, *, epoch, **guards):
+            if arguments["command"] == "send-message":
+                raise RuntimeError("exit before send reservation")
+            return execute(work, operation_id, arguments, epoch=epoch, **guards)
+
+        with patch.object(self.runner, "_execute", side_effect=pause_before_send):
+            with self.assertRaisesRegex(RuntimeError, "exit before send reservation"):
+                self.runner.run_turn(self.turns.due()[0])
+        pinned = self.turns.status("loop")
+        watch = pinned["turn"]["watch_operation_id"]
+        send = pinned["turn"]["send_operation_id"]
+        self.assertEqual(pinned["receipts"][watch]["outcome"], "APPLIED")
+        self.target = ""
+        self.runner = self.make_runner()
+        self.assertEqual(self.runner.run_once()[0]["state"], "LOOP_NODE_NOT_EXACT_IDLE")
+        with patch("bct.loop_turns.time.time", return_value=time.time() + 20):
+            self.assertEqual(self.runner.run_once()[0]["state"], "LOOP_NODE_NOT_EXACT_IDLE")
+            self.assertEqual(self.runner.run_once(), [])
+        held = self.turns.status("loop")
+        self.assertEqual(held["route_recovery"]["next_action"], "WAIT_FOR_EXACT_OWNER_ROUTE")
+        self.assertEqual(held["route_recovery"]["checks"], 2)
+        self.assertEqual(held["receipts"][watch], pinned["receipts"][watch])
+        self.assertEqual(held["turn"]["instruction"], pinned["turn"]["instruction"])
+        self.assertEqual(held["objective"]["instruction_text"], "original")
+        self.assertEqual(len(self.ops.calls), 2)
+        with self.assertRaisesRegex(LoopContractError, "LOOP_ROUTE_RECHECK_REQUIRES_EMPTY_INSTRUCTION"):
+            self.turns.resume("loop", 2, OWNER, "replay this text")
+        with self.assertRaisesRegex(LoopContractError, "LOOP_BLOCKED_MANAGER_RESUME_REQUIRED"):
+            self.turns.resume("loop", 2, SUPERVISOR, "")
+        self.target = OWNER
+        self.assertEqual(self.turns.resume("loop", 2, OWNER, "")["turn"]["turn"], 2)
+        self.assertEqual(self.runner.run_once()[0]["state"], "WATCHING")
+        self.assertNotIn("route_recovery", self.turns.status("loop"))
+        self.assertEqual([operation for operation, _ in self.ops.calls[1:]], [watch, send])
+
     def test_restart_after_send_reuses_operations(self):
         self.decision(1, OWNER, "continue")
         self.reply(1, OWNER)
