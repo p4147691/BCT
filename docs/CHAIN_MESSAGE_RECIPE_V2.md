@@ -447,6 +447,13 @@ Chain/Set Direction의 prepare 응답에 `manual_guidance`로 자동 포함한�
 선택한다. Watch, 정확한 신원, Operation 영수증, 재시작과 UNKNOWN 조정은 Loop 전용
 연결 어댑터가 맡는다.
 
+원 요청 검토를 사용하는 단독 실행에서 최초 Watch 등록 뒤 자동 계속·대기는 아직 입증하지 않은
+원래 요구의 일치하는 테스트, 또는 활성 단계의 미완 요구에 연결된 새 관찰과 바뀐 다음 지시가
+필요하다. 이미 사용한 성공, 무관한 성공, 같은 파일 상태의 재관찰이나 지시문 표현 변경만으로는
+다음 턴을 열지 않는다. 새 근거가 없으면 `LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED`로
+멈추고 요청·영수증을 보존한다. 이는 근거 검증이지 다음 지시의 의미를 판정하거나
+응용 프로그램의 새 이상을 자동으로 발견하는 기능은 아니다.
+
 Supervisor가 아직 없으면 `action="prepare_supervisor"`가 기존 create-chat,
 첫 정확 전송, bootstrap Delayed Send Watch, Node Info 기능을 변경 없이 조합한다.
 새 대화 UUID는 첫 전송 뒤에 생기므로 이 준비만 생성·첫 전송 영수증을 확인한 뒤
