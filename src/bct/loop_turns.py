@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 
@@ -41,7 +42,9 @@ _REQUEST_REVIEW_GUIDANCE = (
     "For an entry covering both a procedure and a deliverable, link both. Compare the original reply before "
     "calling it an acknowledgment. A wake receipt proves arrival only. For completion every entry must be "
     "verified with a matching link and each deliverable must have its passing test. Correct any reporting "
-    "gaps with existing evidence in the same turn. Continue or wait when work is still needed."
+    "gaps with existing evidence in the same turn. For autonomous continuation, reference either a newly "
+    "proven original requirement or a novel, scoped observation and a changed next action. "
+    "A repeated pass, an unrelated pass, or refreshed wording does not prove progress."
 )
 
 _PLAN_FIELDS = ("remaining", "steps", "verification", "reason")
@@ -178,6 +181,52 @@ def _review_original_request(items, original, conditions, route, prior, procedur
         raise RequestReviewError(coverage, [issue(n, "completion_conditions", "no_review_link")
                                             for n, k in enumerate(conditions, 1) if k not in linked])
     return reviewed
+
+
+def _solo_observation_key(operation, evidence, conditions, roots):
+    """Keep substantive, scope-bound evidence; ignore receipt IDs and timing."""
+    capability = operation["capability"]
+    if capability == "read":
+        path, digest = evidence.get("path"), evidence.get("sha256")
+        if isinstance(path, str) and path and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+            normalize = lambda value: os.path.normcase(os.path.normpath(value))
+            observed = normalize(path)
+            keys = frozenset(key for key, condition in conditions.items()
+                if isinstance(condition, dict) and
+                any(normalize(os.path.join(root, leaf)) == observed
+                    for root in roots for leaf in condition.get("source_files", {})))
+            if keys:
+                return keys, ("file", observed, digest)
+    if (capability == "test" and evidence.get("status") == "FAIL"
+            and type(evidence.get("returncode")) is int and evidence["returncode"] != 0):
+        bound = {**evidence, "status": "PASS", "returncode": 0}
+        keys = tuple(sorted(key for key, condition in conditions.items() if receipt_matches(condition, bound)))
+        if keys:
+            return frozenset(keys), ("pinned-test-failure", keys, evidence["returncode"])
+    return None
+
+
+def _solo_progress_delta(prior, fresh_passes, observations, conditions, pending_in_stage, next_instruction):
+    previous_requirements = set()
+    previous_observations = set()
+    for record in prior:
+        basis = record.get("solo_progress_basis") or {}
+        previous_requirements.update(basis.get("requirements", ()))
+        previous_observations.update(basis.get("observations", ()))
+    requirements = sorted(
+        key for key, condition in conditions.items() if key not in previous_requirements
+        and any(receipt_matches(condition, evidence) for evidence in fresh_passes)
+    )
+    still_pending = pending_in_stage - previous_requirements - set(requirements)
+    current_observations = {
+        hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()
+        for outcome_ids, key in observations if outcome_ids & still_pending
+    }
+    last = next((row for row in prior if row.get("route") in {"continue", "wait"}), {})
+    normalize = lambda text: " ".join(text.casefold().split())
+    changed_instruction = normalize(next_instruction) != normalize(last.get("next_instruction") or "")
+    return {"requirements": requirements,
+            "observations": sorted(current_observations - previous_observations) if changed_instruction else []}
 
 
 def _plan_refs(value, *, required=True):
@@ -795,6 +844,19 @@ class LoopTurns:
                 turn_review = {key: _text(turn_review.get(key), 4000) for key in _REVIEW_FIELDS}
             capabilities = set()
             passed = {}
+            observed = []
+            roots = ()
+            pending_in_stage = set()
+            if request_review is not None and route in {"continue", "wait"}:
+                roots = json.loads(db.execute("SELECT roots_json FROM works WHERE work_id=?",
+                                              (objective["work_id"],)).fetchone()[0])
+                roadmap = json.loads(plan["plan_json"]) if plan else {}
+                active = next((stage for stage in roadmap.get("stages", ())
+                               if stage["id"] == roadmap.get("active_stage_id")), {})
+                pending_in_stage = set(active.get("requirements", ())) & {
+                    requirement for entry in request_review if entry["state"] != "verified"
+                    for requirement in entry["requirements"]
+                }
             for ref in operation_refs:
                 operation = db.execute("""SELECT capability,created_at,evidence_json FROM operations
                         WHERE operation_id=? AND work_id=? AND principal_id=? AND assignment_epoch=?
@@ -804,8 +866,13 @@ class LoopTurns:
                 if not operation:
                     raise LoopContractError("LOOP_APPLIED_OPERATION_REQUIRED")
                 capabilities.add((operation["capability"], operation["created_at"]))
-                if solo and operation["capability"]=="test":
-                    evidence=json.loads(operation["evidence_json"] or "{}")
+                if solo:
+                    evidence = json.loads(operation["evidence_json"] or "{}")
+                    if pending_in_stage:
+                        observation_key = _solo_observation_key(operation, evidence, conditions, roots)
+                        if observation_key:
+                            observed.append((operation["created_at"], observation_key))
+                if solo and operation["capability"] == "test":
                     kind = evidence.get("kind")
                     allowed = (kind == "unittest" and any(not isinstance(c, dict) or
                                c.get("test_kind", "unittest") == kind for c in conditions.values())) or (
@@ -833,12 +900,36 @@ class LoopTurns:
                 verified = {capability for capability, created_at in capabilities if created_at >= sent[0]}
                 if not set(expected.get("required_capabilities", ())).issubset(verified):
                     raise LoopContractError("LOOP_SUPERVISOR_OPERATION_EVIDENCE_INCOMPLETE")
+            progress_basis = None
+            blocked_reason = None
             if solo:
                 watch = db.execute("SELECT created_at FROM operations WHERE operation_id=? AND work_id=? AND state='FINISHED' AND outcome='APPLIED'",
                                    (current["watch_operation_id"],objective["work_id"])).fetchone()
                 fresh = bool(watch and any(created >= watch["created_at"] for created, _ in passed.values()))
                 if route=="complete" and not fresh:
                     raise LoopContractError("LOOP_SOLO_FRESH_PASS_REQUIRED")
+                if request_review is not None and route in {"continue", "wait"}:
+                    prior_decisions = [json.loads(row[0] or "{}") for row in db.execute(
+                        """SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn<?
+                           ORDER BY turn DESC""", (loop_id, turn))]
+                    progress_basis = _solo_progress_delta(
+                        prior_decisions,
+                        [evidence for created, evidence in passed.values() if watch and created >= watch["created_at"]],
+                        [key for created, key in observed if watch and created >= watch["created_at"]],
+                        conditions, pending_in_stage, next_instruction)
+                    fresh = any(progress_basis.values())
+                    # Older callers can make their first follow-up after Watch registration
+                    # before any receipt exists. It does not reset the no-progress budget.
+                    first_watch_only = turn == 1 and not operation_refs and not prior_decisions
+                    if not fresh and not first_watch_only:
+                        route = "blocked"
+                        blocked_reason = "LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED"
+                        summary = ("No newly verified requirement or new observation tied to a pending "
+                                   "requirement and changed next action. Stopped without scheduling another turn.")
+                        next_instruction = (
+                            "Review the original request and saved evidence. Proceed only from newly verified progress "
+                            "or an observation tied to a pending requirement and a changed approach."
+                        )
                 if route in {"continue","wait"}:
                     last = db.execute("SELECT last_manual_resume FROM loop_recipe_solo WHERE loop_id=?",(loop_id,)).fetchone()[0]
                     previous = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn>? AND turn<? ORDER BY turn DESC LIMIT 2",(loop_id,last,turn)).fetchall()
@@ -877,6 +968,10 @@ class LoopTurns:
                 value["verified_conditions"] = verified_conditions
             if solo:
                 value["solo_no_progress"] = not fresh
+            if progress_basis is not None:
+                value["solo_progress_basis"] = progress_basis
+            if blocked_reason:
+                value["blocked_reason"] = blocked_reason
             if turn_review is not None:
                 value["turn_review"] = turn_review
             if request_review is not None:
