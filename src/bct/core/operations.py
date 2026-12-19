@@ -70,6 +70,10 @@ class OperationCoordinator:
         if feature is None:
             raise KeyError("FEATURE_NOT_REGISTERED:" + capability)
         work = self.store.get_work(work_id)
+        from bct.project_outcome_contract import grant_project_operation
+        with self.store._readonly() as db:
+            grant_project_operation(db, work_id, principal.principal_id, work.assignment_epoch,
+                                    principal.auth_source, operation_id, capability, arguments)
         if work.owner_principal_id != principal.principal_id:
             if capability == "desktop_read":
                 raise AuthorizationError("WRONG_WORK_OWNER")
@@ -434,6 +438,9 @@ class OperationCoordinator:
                 policy_revision=decision.policy_revision,
                 background_job=background_job,
                 require_clear_unknown_claims=require_clear_unknown_claims,
+                project_authority_source=principal.auth_source,
+                project_arguments=({**request.arguments, "cwd": request.target}
+                                   if capability == "test" else request.arguments),
             )
         finally:
             trace_stage("claim_reservation", tool_kind=capability,
@@ -521,6 +528,17 @@ class OperationCoordinator:
         operation_id = request.operation_id
         feature_started = time.perf_counter_ns()
         try:
+            from bct.project_outcome_contract import grant_project_operation
+            work = self.store.get_work(work_id)
+            try:
+                with self.store._readonly() as db:
+                    grant_project_operation(db, work_id, principal.principal_id, work.assignment_epoch,
+                                            principal.auth_source, operation_id, request.capability,
+                                            {**request.arguments, "cwd": request.target}
+                                            if request.capability == "test" else request.arguments)
+            except AuthorizationError as exc:
+                # The admission fence rejected this claim before any dispatch.
+                raise PreconditionError(str(exc)) from None
             self.store.record_effect_stage(
                 operation_id=operation_id, stage="DISPATCH_INTENT",
                 require_clear_unknown_claims=require_clear_unknown_claims,

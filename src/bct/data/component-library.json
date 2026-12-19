@@ -1,9 +1,9 @@
 {
   "schema": "bct.component-library.bundle.v1",
-  "source_fingerprint": "d25bda066c2ad19f82cab78375b42d9bc4b3a1552996bde9dcfe75e2178e0125",
+  "source_fingerprint": "6fb3e1dbac383637b72c23dc0f2fb0e62762a678fa91b73b7db8286fd7eedae6",
   "source_hashes": {
     "docs/CHAIN_MESSAGE_RECIPE_V2.md": "b7e17ce5663474c892b2852e193ded35800a13c95f397cbe3850bedd37d699ef",
-    "docs/component-library.v1.json": "ce8638cf0219a85455efa711cf4a311b6db8474205fb8ea3b0d667daf95c4b1a",
+    "docs/component-library.v1.json": "4e7099cdfe4e329b100b18b11fc364ba4cdb3b38a448fc1d390569f3695f6a69",
     "modules/browser-bridge/extension/background.js": "b058aeb8fa8f37b8a21ae8b70be21d003e976a97e9e5ca884d7a98f5dced4472",
     "modules/browser-bridge/extension/chat_tools.js": "cc91898a0c30c58f5bee4e6b7fea991282ce5a21f100cfaeb220cc300e4ee85b",
     "modules/browser-bridge/extension/tool_protocol.js": "05e244e856af58705de1c1fc50a9a8d5e63b9ca2e8ba8674cabe8d9ea9a8563a",
@@ -38,8 +38,8 @@
     "src/bct/continuation_primitives.py": "4ff4fc92c329a1c0515c1b5a174ba3550fe47e67693d3237cdf8491b9aa0505a",
     "src/bct/conversation_network.py": "e4f73151221236661c76f72cd66a9036a6cae556ff17e0a38857589a2aa42295",
     "src/bct/core/chat_stream_rcc_watch.py": "0db47e0b0991d5b5e406f3c60c60c2a5874fc2f5409b31dc0582313d624b6324",
-    "src/bct/core/operations.py": "c764f0981fa912a14d7c8a91c533704fe9fdf0aec6bd6b75e57ddf662c90a649",
-    "src/bct/core/store.py": "2b65f36e3a36dbd6c8cbd4edb8805a5e63070c7c9801beb962377678e8dacbce",
+    "src/bct/core/operations.py": "8f9be7ba43d625c15990be03e3ef55a26e9373875deea8db4382eec4879beae8",
+    "src/bct/core/store.py": "416ba6c2f2291fa82ea2abfa2f0defb9d437788498aced0cdfddbc0ff96c728f",
     "src/bct/delivery_continuation_recovery.py": "2da105389388c6e1e3e405b178dc3ce85ff50fd874edfd322619d7e1f4aff4cb",
     "src/bct/discovery_views.py": "ede14516f937e85a0630aa2e6e4d21ee454a21bb5d808aee2ede5de44597f2ec",
     "src/bct/dot_identity.py": "bd2c0c8768301dbb12bb52f9699b758909a5472b1220d0185ae2baf0b10a9b18",
@@ -66,14 +66,15 @@
     "src/bct/loop_store.py": "232e7b8d7362ba20b17d601be62d04f7c9f165c3aa27958ca956b1de7e5128ec",
     "src/bct/loop_successor.py": "0059ed34a1b14508c04306086a5fad95ee600b24391450c98145548556aec5f0",
     "src/bct/loop_supervisor_handoff.py": "10337fe0b64b47a93e12bea9c354c0fdb40887d715c311fea019b700f6dfe220",
-    "src/bct/loop_turns.py": "d14ea006cd906e4fa824af7f7f85d6594144c14735cc7a3aa76233fca11aebed",
+    "src/bct/loop_turns.py": "d44ac8dc78dbae4c3a2ff17e502fea70c5436abf4bfbd09e4918d34a3980f9e0",
     "src/bct/mcp_catalogue_config.py": "82663cf12c66b6da9a7a47e4442c7ceed6612c4c438c9dbe8db71846784bfed7",
     "src/bct/mcp_server.py": "c935558146c1a80945128695c1937f5956c596b776b50605f4962c16ca0e7d27",
     "src/bct/monitor_events.py": "c0ccbd09016280d477cbdbe736d00ca502213a5a12896007b91b89a66b3edaad",
     "src/bct/monitor_runtime.py": "c0aa0f7a886e34fb01f5ff59ac81a2784def0923e4c062fe8b4a843a87c288c1",
     "src/bct/node_recovery.py": "1c84150ae1af8cc285432565097ac071a2af6c4b2534f1d19ac7f75d7bec2438",
     "src/bct/persistent_loop_recovery.py": "4508fdeeab8a960c16c4ca131476afc896ad46449298652fa7a24224e173c8bf",
-    "src/bct/persistent_loop_runtime.py": "f4d40720ffe218338c6e71180eb39427999dcb2b743034a53b926d274edf34e3",
+    "src/bct/persistent_loop_runtime.py": "4fc9428d0bcf26d9a8d472ff36ab59cf388d7c417b8b6d14e2aec0d6538ae9b3",
+    "src/bct/project_outcome_contract.py": "7ce78ce118bdf9e9c7ef7400b80a43dab9af4ef2ad2134d4293f1793e432e0fa",
     "src/bct/project_plan.py": "8a2314e2227c590eb2af2a8e61b0281f2659c55c563825fc3436d31486999f95",
     "src/bct/recipes/__init__.py": "ed6578c117db9d5656e09858e4db6d15195802de93f9780090420213568ebd4a",
     "src/bct/recipes/chain.py": "e6a5dbf231053ca23495046f18a719f4ae93bbbb778bf7e5ef53f7db519c643c",
@@ -1485,6 +1486,14 @@
             "symbol": "LoopTurns / LoopTurnRunner"
           },
           {
+            "path": "src/bct/project_outcome_contract.py",
+            "symbol": "normalize_contract / grant_project_operation / project_completion_is_current"
+          },
+          {
+            "path": "src/bct/core/operations.py",
+            "symbol": "OperationCoordinator (immutable guarded project admission)"
+          },
+          {
             "path": "src/bct/loop_review_receipts.py",
             "symbol": "available_receipts / record_received_wake (original response and observed wake evidence scoped to a solo Loop and Watch)"
           },
@@ -1549,7 +1558,7 @@
             "symbol": "observed_files / prepare_file_test / execute_file_test"
           }
         ],
-        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). Earlier stored planning protocols retain their completion rules. Explicit created-tab submission-only RCC requests use a distinct exact user-turn proof before assistant completion; the Loop Watch remains the completion authority. An empty first-reply multi-segment baseline may collapse to one terminal reply only on the original attachment, exact UUID wrapper, unique matching user keys and hashes, and recomputed final response digest.",
+        "contract": "LOOP saves the original instruction, direction and completion conditions. The Watch binds to the exact RCC turn before dispatch. Solo prepare can use a verified same-document first submit during an explicitly empty DOM read or for the single keyless original node with the same bound hash. Its attached proof and the raw count remain independently inspectable. A Chrome access-denied peer can require visible assistant confirmation bound to the exact first user turn before start. The solo Manager can save its initial roadmap atomically with the objective before Watch registration. Stages cover registered requirements and the same plan ID carries result-based revisions. New solo decisions review ordered excerpts of the original request against results and prior gaps. Completion requires verified coverage and fresh pinned test receipts (legacy Git/unittest, explicitly file-pinned Node tests, or exact artifact SHA-256 checks). The optional guarded project contract freezes a candidate subtree, independent protected and outcome conditions, and any distinct experiment subtree; scoped receipts and current candidate bytes are rechecked at final observation, without deployment authority. Earlier stored planning protocols retain their completion rules. Explicit created-tab submission-only RCC requests use a distinct exact user-turn proof before assistant completion; the Loop Watch remains the completion authority. An empty first-reply multi-segment baseline may collapse to one terminal reply only on the original attachment, exact UUID wrapper, unique matching user keys and hashes, and recomputed final response digest.",
         "effects": [
           "durable-loop-run-and-continuation",
           "missing-supervisor-bootstrap",

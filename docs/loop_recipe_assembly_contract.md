@@ -133,6 +133,35 @@ result, or block when the remaining step requires intervention. Completion
 requires full reviewed coverage and fresh passing receipts for the conditions.
 The manager judges whether the evidence actually satisfies the request.
 
+### Opt-in guarded projects in the solo Loop
+
+New scoped projects can set `plan.project_contract` on `start_solo`, with
+`candidate_root` (a relative subdirectory of the Work's one existing root),
+`protected_requirements` and `outcome_requirements` (nonempty disjoint lists
+covering the immutable approval conditions). Declare an `experiment_root`
+only if reversible experiments are desired; it must be a different,
+non-overlapping relative subtree. Bind expected bytes independently before
+starting: every condition is a distinct `file_sha256` target. A plan revision
+cannot change the boundary, even if an outer Work is later expanded.
+
+The operation boundary admits bounded file reads, declarative writes on a
+WATCHING turn, and the built-in read-only file-hash test in those subtrees.
+The solo transport is limited to the bound manager, exact Watch/send operation
+and existing project topology. Shell execution, Node/unittest or app tests,
+delegated verification, and promotion/deployment are not authorized by this
+contract. This is a BCT operation fence, not an OS sandbox or a grant for
+operations from another Work. Earlier runs without the option are unchanged.
+
+A fresh scoped read under the candidate root can prove what changed before
+there is a PASS; repeat prose or unrelated checks are not progress. Completion
+needs both protected and requested current candidate receipts; experiment
+receipts cannot close it. Pending writes prevent completion, and after
+completion is proposed the candidate cannot be written through this Work.
+The Core checks the pinned candidate bytes at the decision and again when
+the final Watch records completion. If they changed, the run stops without
+recording success. Outputs remain isolated; any separate promotion needs its
+own explicit authorization and independent app validation where required.
+
 A finished-looking response can appear while ChatGPT waits for tool approval.
 For a solo turn that requires original-request review, the Watch stays active
 until the decision is saved. It records the assistant unit key, digest and unit

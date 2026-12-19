@@ -507,7 +507,7 @@ class PersistentLoopCoordinator:
         return result
 
     async def start_from_chat(self, *, work_id, instruction, direction, overall_plan, conditions,
-                              entry_context_id="", solo=False, initial_plan=None):
+                              entry_context_id="", solo=False, initial_plan=None, project_contract=None):
         work = self.commands._owned_work(work_id)
         if solo and not entry_context_id:
             raise LoopContractError("LOOP_SOLO_PREPARE_REQUIRED")
@@ -516,6 +516,8 @@ class PersistentLoopCoordinator:
         if max(len(instruction.strip()), len(direction.strip())) > 12000:
             raise LoopContractError("LOOP_CONTEXT_TOO_LONG")
         LoopTurns.validate_plan(overall_plan, conditions)
+        from bct.project_outcome_contract import normalize_contract
+        normalize_contract(work, project_contract, conditions, solo, initial_plan is not None)
         if initial_plan is not None:
             LoopTurns.normalize_initial_plan(initial_plan, conditions)
         confirmation = None
@@ -595,7 +597,7 @@ class PersistentLoopCoordinator:
             turns.start, work=work, loop_id=loop_id, task_id=task_id, context=context,
             overall_plan=overall_plan, conditions=conditions,
             replace_observed_first_watch=bool(entry_context_id) and not solo, solo=solo,
-            initial_plan=initial_plan,
+            initial_plan=initial_plan, project_contract=project_contract,
         )
         if started["turn"] is None:
             topology = await self.configure_topology(
@@ -1077,6 +1079,10 @@ class PersistentLoopCoordinator:
             self.commands.ledger.get_run, continuation["loop_id"],
         )
         self.commands._owned_work(run["work_id"])
+        from bct.project_outcome_contract import project_row
+        with self.runtime.bct.store._readonly() as db:
+            if project_row(db, run["work_id"]):
+                raise LoopContractError("LOOP_USE_ARM_SAVE_PLAN_AND_DECIDE")
         from bct.send_delayed_message import DurableWatchLedger
         DurableWatchLedger(self.runtime.bct.store)
         with self.runtime.bct.store._readonly() as db:
@@ -1255,6 +1261,7 @@ async def persistent_loop_command(
     commands = coordinator.commands
     turns = LoopTurns(runtime.bct.store)
     initial_plan = None
+    project_contract = None
     input_receipt = None
     capture_source = action == "prepare_solo"
     try:
@@ -1271,6 +1278,7 @@ async def persistent_loop_command(
                 input_receipt = await asyncio.to_thread(record_solo_start_missing, runtime.bct.store.path, missing)
             completion_conditions = _solo_conditions(plan, completion_conditions)
             initial_plan = plan.get("initial_plan") if isinstance(plan, dict) else None
+            project_contract = plan.get("project_contract") if isinstance(plan, dict) else None
             action, solo = "start", True
         if action == "outline":
             return {
@@ -1288,6 +1296,14 @@ async def persistent_loop_command(
                                "progress in this same response, then pass its entry_context_id to start_solo.",
                     "start": SOLO_START_GUIDANCE,
                     "planner": REQUEST_REVIEW_PROTOCOL,
+                    "project_contract": {
+                        "location": "optional plan.project_contract at start_solo",
+                        "example": {"candidate_root": "candidate", "experiment_root": "experiment",
+                                    "protected_requirements": ["preserve"], "outcome_requirements": ["deliver"]},
+                        "limits": "One fixed Work parent. Exact candidate file SHA checks only; no shell, app tests, "
+                                  "delegated verification, or promotion. Experiments require a separate explicit root; "
+                                  "their results cannot close the original project.",
+                    },
                     "continue": {"action": "decide_continue", "turn_decision": {
                         "request_review": [{"source": "Exact original excerpt", "state": "pending",
                                             "finding": "Alternate input still needs checking", "requirements": ["requirement-id"]}],
@@ -1337,6 +1353,7 @@ async def persistent_loop_command(
                     work_id=work_id, instruction=instruction_text, direction=direction_text,
                     overall_plan=overall_plan, conditions=completion_conditions,
                     entry_context_id=entry_context_id, solo=solo, initial_plan=initial_plan,
+                    project_contract=project_contract,
                 )
                 if input_receipt:
                     started["input_receipt"] = input_receipt

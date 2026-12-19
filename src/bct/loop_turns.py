@@ -17,6 +17,8 @@ from bct.loop_review_receipts import (
     startup_receipts,
 )
 from bct.node_recovery import NodeRecoveryLedger, observe_node
+from bct.project_outcome_contract import (candidate_test_receipt, normalize_contract,
+                                          project_completion_is_current, project_row, save_project_contract)
 from bct.send_delayed_message import (
     _rcc_submitted_text_sha256, loop_observed_send_binding, loop_observed_send_matches,
 )
@@ -281,12 +283,13 @@ class LoopTurns:
             LoopRecipeLedger(store)
 
     def start(self, *, work, loop_id, task_id, context, overall_plan, conditions,
-              replace_observed_first_watch=False, solo=False, initial_plan=None):
+              replace_observed_first_watch=False, solo=False, initial_plan=None, project_contract=None):
         if type(solo) is not bool or (solo and context[3]) or (not solo and not context[3]):
             raise LoopContractError("LOOP_SOLO_TOPOLOGY_INVALID")
         if not _ID.fullmatch(loop_id) or not _ID.fullmatch(task_id):
             raise LoopContractError("LOOP_RUN_IDENTITY_REQUIRED")
         overall_plan, conditions_json = self.validate_plan(overall_plan, conditions)
+        project_contract = normalize_contract(work, project_contract, conditions, solo, initial_plan is not None)
         if initial_plan is not None:
             if not solo or not _uses_evidence_plan(conditions):
                 raise LoopContractError("LOOP_INITIAL_PLAN_REQUIRES_SOLO_EVIDENCE")
@@ -331,6 +334,7 @@ class LoopTurns:
                 if initial_plan is not None:
                     db.execute("INSERT INTO loop_recipe_detail_plans VALUES(?,?,1,1,'MANAGER',?)",
                                (loop_id, initial_plan["plan_id"], json.dumps(initial_plan["value"])))
+            save_project_contract(db, work, loop_id, project_contract, created=run is None)
             if run and initial_plan is not None:
                 first = db.execute("""SELECT plan_id,plan_json FROM loop_recipe_detail_plans
                     WHERE loop_id=? AND turn=1 AND revision=1 AND actor='MANAGER'""",
@@ -483,6 +487,7 @@ class LoopTurns:
                         if plan and progress is None else None)
             receipts = {}
             procedures = available_receipts(db, objective, turn)
+            contract_record = project_row(db, objective["work_id"])
             supervisor_return_evidence = None
             for item in (turn, prior):
                 if item is None:
@@ -542,6 +547,8 @@ class LoopTurns:
                                 else "WAIT_FOR_EXACT_RESPONSE"
                             )
         objective["completion_conditions"] = json.loads(objective.pop("conditions_json"))
+        if contract_record and contract_record["loop_id"] == loop_id:
+            objective["project_contract"] = json.loads(contract_record["contract_json"])
         objective["completion"] = json.loads(objective.pop("completion_json") or "null")
         if _uses_evidence_plan(objective["completion_conditions"]):
             verified = (objective["completion"] or {}).get("verified_conditions", {})
@@ -707,6 +714,8 @@ class LoopTurns:
             raise LoopContractError("LOOP_PLAN_ID_INVALID")
         if not isinstance(plan, dict):
             raise LoopContractError("LOOP_PLAN_OBJECT_REQUIRED")
+        if "project_contract" in plan:
+            raise LoopContractError("LOOP_PROJECT_CONTRACT_IMMUTABLE")
         with self.store.transaction() as db:
             objective, current = self._working_turn(db, loop_id, turn, conversation_key)
             conditions = json.loads(objective["conditions_json"])
@@ -829,6 +838,8 @@ class LoopTurns:
             if plan is None and route not in {"blocked", "wait"}:
                 raise LoopContractError("LOOP_DETAIL_PLAN_REQUIRED")
             conditions = json.loads(objective["conditions_json"])
+            contract_record = project_row(db, objective["work_id"])
+            project_contract = json.loads(contract_record["contract_json"]) if contract_record else None
             request_review = None
             if solo and _requires_request_review(conditions):
                 prior = db.execute("SELECT decision_json FROM loop_recipe_turns WHERE loop_id=? AND turn=?",
@@ -848,8 +859,9 @@ class LoopTurns:
             roots = ()
             pending_in_stage = set()
             if request_review is not None and route in {"continue", "wait"}:
-                roots = json.loads(db.execute("SELECT roots_json FROM works WHERE work_id=?",
-                                              (objective["work_id"],)).fetchone()[0])
+                roots = ([project_contract["candidate_root"]] if project_contract else
+                         json.loads(db.execute("SELECT roots_json FROM works WHERE work_id=?",
+                                               (objective["work_id"],)).fetchone()[0]))
                 roadmap = json.loads(plan["plan_json"]) if plan else {}
                 active = next((stage for stage in roadmap.get("stages", ())
                                if stage["id"] == roadmap.get("active_stage_id")), {})
@@ -858,7 +870,7 @@ class LoopTurns:
                     for requirement in entry["requirements"]
                 }
             for ref in operation_refs:
-                operation = db.execute("""SELECT capability,created_at,evidence_json FROM operations
+                operation = db.execute("""SELECT capability,created_at,evidence_json,target FROM operations
                         WHERE operation_id=? AND work_id=? AND principal_id=? AND assignment_epoch=?
                           AND state='FINISHED' AND outcome='APPLIED'""",
                                        (ref, objective["work_id"], objective["owner_principal_id"],
@@ -878,7 +890,8 @@ class LoopTurns:
                                c.get("test_kind", "unittest") == kind for c in conditions.values())) or (
                                is_file_test_kind(kind) and any(isinstance(c, dict) and
                                c.get("test_kind") == kind for c in conditions.values()))
-                    if allowed and evidence.get("status") == "PASS" and evidence.get("returncode") == 0:
+                    if (allowed and evidence.get("status") == "PASS" and evidence.get("returncode") == 0
+                            and candidate_test_receipt(project_contract, operation, evidence)):
                         passed[ref] = (operation["created_at"], evidence)
             if route == "return":
                 handoff = db.execute("""SELECT turn,decision_json FROM loop_recipe_turns
@@ -960,6 +973,9 @@ class LoopTurns:
                         raise RequestReviewError("LOOP_SOLO_CONDITION_TEST_REQUIRED",
                             [issue(n, "operation_refs", "matching_test_receipt_missing")
                              for n, key in enumerate(conditions, 1) if key not in verified_conditions])
+                if contract_record and not project_completion_is_current(
+                        db, contract_record, {"verified_conditions": verified_conditions}):
+                    raise LoopContractError("LOOP_PROJECT_CANDIDATE_EVIDENCE_CHANGED")
             value = {"route": route, "result": summary, "next_instruction": next_instruction,
                      "condition_evidence": condition_evidence, "operation_refs": operation_refs,
                      "plan": {key: plan[key] for key in ("plan_id", "revision")} if plan else None,
@@ -1068,6 +1084,13 @@ class LoopTurns:
             route = decision["route"] if decision else "blocked"
             if objective["solo"] and route == "complete" and not decision.get("verified_conditions"):
                 route = "blocked"
+            contract_record = project_row(db, objective["work_id"])
+            if contract_record and route == "complete" and not project_completion_is_current(db, contract_record, decision):
+                route = "blocked"
+                decision.update(route="blocked", blocked_reason="LOOP_PROJECT_CANDIDATE_EVIDENCE_CHANGED",
+                                result="Candidate files changed after verification; completion was not recorded.")
+                db.execute("UPDATE loop_recipe_turns SET decision_json=? WHERE watch_id=?",
+                           (json.dumps(decision), row["watch_id"]))
             if supervisor_return_evidence is not None:
                 if current["actor"] != "SUPERVISOR" or route != "return":
                     raise LoopContractError("LOOP_SUPERVISOR_RETURN_REQUIRED")

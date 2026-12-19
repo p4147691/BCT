@@ -183,7 +183,11 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
     async def test_connector_file_hash_without_git_full_loop(self):
         await self._exercise_chat_start(solo=True, connector=True, file_kind="file_sha256")
 
-    async def _exercise_chat_start(self, *, solo, connector=False, retained=False, file_kind=None):
+    async def test_public_guarded_project_start_and_watch_keeps_legacy_transition_closed(self):
+        await self._exercise_chat_start(solo=True, connector=True, file_kind="file_sha256", project_guard=True)
+
+    async def _exercise_chat_start(self, *, solo, connector=False, retained=False, file_kind=None,
+                                   project_guard=False):
         prompt = "Start this `task` in LOOP.\n\nCheck the first Watch."
         source = "BCT Control Start this task in LOOP.\n\n\nCheck the first Watch."
         with tempfile.TemporaryDirectory() as directory:
@@ -199,8 +203,19 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 "conversation_uuid": SUPERVISOR, "status": "CONFIRMED",
                 "generating": False, "roles": ["Loop Supervisor"],
             })
-            operations = NoEffects()
-            operations._features = {"browser": object()}
+            original_topology = PersistentLoopCoordinator.configure_topology
+            if project_guard:
+                from bct.core.operations import OperationCoordinator
+                from bct.core.policy import Policy
+                from bct.features.conversation_network import ConversationNetworkUpdateFeature
+                policy = Path(directory) / "project-policy.toml"
+                policy.write_text('[policy]\nnormal_actions=["conversation_network_update","browser"]\napproval_actions=[]\n')
+                operations = OperationCoordinator(store=store, policy=Policy(policy))
+                operations.register(ConversationNetworkUpdateFeature(store))
+                operations.register(SimpleNamespace(capability="browser"))
+            else:
+                operations = NoEffects()
+                operations._features = {"browser": object()}
             server = build_mcp(SimpleNamespace(store=store, operations=operations),
                                status_provider=lambda: {"monitor": monitor}, compact_catalogue=True)
             arguments = {
@@ -254,7 +269,18 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                                 "work": "Check the input", "deliverable": "Report",
                                 "acceptance": "Pinned test passes", "requirements": ["result"]}],
                 }})
+            if project_guard:
+                p = arguments["plan"]
+                p["completion_conditions"]["protected"] = {"description":"Preserve the current order.",
+                    "test_kind":"file_sha256","test_target":"order.txt",
+                    "source_files":{"order.txt":hashlib.sha256(b"a,b").hexdigest()}}
+                p["initial_plan"]["stages"][0]["requirements"].append("protected")
+                p["project_contract"] = {"candidate_root":"verification","protected_requirements":["protected"],
+                                         "outcome_requirements":["result"]}
             async def configure(coordinator, *, loop_id, **kwargs):
+                if project_guard:
+                    upsert_conversation(store, conversation_key=MANAGER, display_name="Manager")
+                    return await original_topology(coordinator, loop_id=loop_id, **kwargs)
                 project = coordinator.commands.status(loop_id=loop_id)["context"]["network_project_id"]
                 upsert_project(store, project_id=project, display_name="Test LOOP")
                 upsert_conversation(store, conversation_key=MANAGER, display_name="Manager")
@@ -369,7 +395,8 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(started["objective"]["supervisor_conversation_key"], "" if solo else SUPERVISOR)
                 self.assertEqual(started["objective"]["instruction_text"], source)
                 if connector:
-                    self.assertEqual(started["objective"]["remaining_requirements"], ["result"])
+                    self.assertEqual(started["objective"]["remaining_requirements"],
+                                     ["protected", "result"] if project_guard else ["result"])
                     self.assertEqual(started["objective"]["completion_conditions"]["result"]["planning_protocol"],
                                      "evidence-v2")
                     self.assertEqual(started["plan"]["plan_id"], "report")
@@ -391,6 +418,26 @@ class PersistentLoopPublicTests(unittest.IsolatedAsyncioTestCase):
                     retry = (await server.call_tool("bct_loop_recipe", start)).structured_content
                 self.assertEqual(retry["turn"]["watch_operation_id"],
                                  started["turn"]["watch_operation_id"])
+                if project_guard:
+                    lid = started["objective"]["loop_id"]
+                    self.assertEqual(Path(started["objective"]["project_contract"]["candidate_root"]), repo)
+                    fake = FakeRccOperations(store)
+                    service = SendDelayedMessageService(store=store, operations=fake, browser_feature=SimpleNamespace())
+                    fake.service = service
+                    current = {**observed, "responseTurnCount":0, "generating":True,
+                               "tabId":prepared["manager"]["tab_id"],"windowId":prepared["manager"]["window_id"]}
+                    service.latest = lambda **_: current
+                    fake.baselines[MANAGER] = current
+                    service._activity_for = lambda _: {}
+                    runner = LoopTurnRunner(service, LoopTurns(store), lambda: {"monitor":monitor})
+                    self.assertEqual(runner.register_initial_watch(lid, prepared["manager"]), "WATCHING")
+                    rejected = (await server.call_tool("bct_loop_recipe", {"action":"transition","loop_id":lid})).structured_content
+                    self.assertEqual(rejected["reason"], "LOOP_USE_ARM_SAVE_PLAN_AND_DECIDE")
+                    status = (await server.call_tool("bct_loop_recipe", {"action":"status","loop_id":lid})).structured_content
+                    self.assertEqual(status["turn"]["state"], "WATCHING")
+                    self.assertIsNone(status["objective"]["completion"])
+                    topology.assert_awaited_once()
+                    return
                 if connector:
                     lid = started["objective"]["loop_id"]
                     for field in ("plan.stage_evidence", "arguments.kind", "arguments.cwd", "arguments.targets"):

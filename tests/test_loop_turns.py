@@ -46,6 +46,7 @@ class FakeRccOperations:
             target=instance if uncertain else arguments["conversation_key"],
             resources=(f"rcc-instance:{instance}:direct-tab:{arguments['tab_id']}",) if uncertain else (),
             policy_revision="test", require_clear_unknown_claims=require_clear_unknown_claims,
+            project_authority_source=principal.auth_source, project_arguments=arguments,
         )
         self.calls.append((operation_id, arguments))
         if not created:
@@ -152,10 +153,32 @@ class LoopTurnTests(unittest.TestCase):
                         "alternate-input.txt": hashlib.sha256(b"approved source input").hexdigest()}}
         initial = (self._summary_roadmap() if outcome_gate
                    or self._testMethodName == "test_solo_planning_after_evidence" else None)
+        contract = None
+        if self._testMethodName in {"test_solo_project_completion_candidate_only",
+                                    "test_solo_project_completion_rechecks_at_watch",
+                                    "test_solo_project_can_adapt_to_bound_candidate_read"}:
+            contract = {"candidate_root": "candidate", "experiment_root": "experiment",
+                        "protected_requirements": ["preserve-order"], "outcome_requirements": ["restore-text"]}
+            self.project_outputs = {"preserve-order": ("group-order.txt", "a,b"),
+                                    "restore-text": ("restored.txt", "correct note")}
+            conditions = {key: {"description": key, "planning_protocol":"evidence-v2",
+                          "test_kind": "file_sha256", "test_target": filename,
+                          "source_files": {filename: hashlib.sha256(text.encode()).hexdigest()}}
+                          for key, (filename, text) in self.project_outputs.items()}
+            initial = {"plan_id":"guarded", "active_stage_id":"candidate-stage",
+                       "stages":[{"id":"candidate-stage","goal":"Restore note without reordering",
+                                  "work":"Verify isolated candidate and protected old behavior",
+                                  "deliverable":"Two verified candidate outputs", "acceptance":"Both exact outputs pass",
+                                  "requirements":list(conditions), "depends_on":[]}]}
+            self.store.update_work_scope(work_id="work", principal_id="owner", expected_epoch=1,
+                request_summary="Original protected project", roots=self.work.roots,
+                actions=frozenset({"browser","read","write","test","execute","deploy","verify"}))
+            self.work = self.store.get_work("work")
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
                          context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
                          overall_plan="overall", conditions=conditions,
-                         solo=self._testMethodName.startswith("test_solo"), initial_plan=initial)
+                         solo=self._testMethodName.startswith("test_solo"), initial_plan=initial,
+                         project_contract=contract)
         with self.store.transaction() as db:
             db.execute("INSERT INTO conversation_network_projects VALUES('network','Loop',1,0,0)")
             db.execute("""INSERT INTO conversation_network_conversations
@@ -567,6 +590,127 @@ class LoopTurnTests(unittest.TestCase):
         self.assertIn("Stopped without scheduling another turn", decision["result"])
         self.reply(1, OWNER, expected_state="BLOCKED")
         self.assertFalse(self.ops.sends)
+
+    def test_solo_project_completion_candidate_only(self):
+        """A second project proves outcome and protected behavior without granting broader effects."""
+        self.exercise_guarded_project()
+
+    def test_solo_project_completion_rechecks_at_watch(self):
+        self.exercise_guarded_project(changed_after_decision=True)
+
+    def test_solo_project_can_adapt_to_bound_candidate_read(self):
+        self.exercise_guarded_project(observe_candidate_failure=True)
+
+    def exercise_guarded_project(self, *, changed_after_decision=False, observe_candidate_failure=False):
+        from bct.core.models import AuthorizationError, Principal
+        from bct.core.operations import OperationCoordinator
+        from bct.core.policy import Policy
+        from bct.features.files import FileReadFeature, FileWriteFeature
+        from bct.features.tests import TestFeature
+        policy = self.root / "policy.toml"
+        policy.write_text('[policy]\nnormal_actions=["read","write","test","execute","deploy","verify"]\napproval_actions=[]\n')
+        operations = OperationCoordinator(store=self.store, policy=Policy(policy))
+        for feature in (FileReadFeature(), FileWriteFeature(), TestFeature(),
+                        *[SimpleNamespace(capability=capability) for capability in ("execute", "deploy", "verify")]):
+            operations.register(feature)
+        actions = frozenset({"read","write","test","execute","deploy","verify"})
+        owner = Principal("owner", "test", actions)
+
+        def run(ref, capability, args, user=owner):
+            return operations.run(principal=user, work_id="work", operation_id=ref, capability=capability,
+                                  arguments=args, expected_assignment_epoch=1)
+        def write(ref, folder, filename, content):
+            return run(ref, "write", {"path": str(folder / filename), "content": content, "expected_absent": True})
+        def test(ref, folder, filename, expected):
+            return run(ref, "test", {"cwd": str(folder), "kind":"file_sha256", "targets":[filename],
+                       "source_files":{filename:hashlib.sha256(expected.encode()).hexdigest()}})
+        candidate, experiment, production = [self.root / folder for folder in ("candidate", "experiment", "production")]
+        production.mkdir()
+        operation = {"path": str(production / "existing.txt"), "content": "not authorized", "expected_absent": True}
+        before = self.turns.status("loop")["objective"]["project_contract"]
+        for ref, cap, args in (("forbid-prod", "write", operation),
+                               ("forbid-shell", "execute", {"cwd": str(candidate), "argv":["not-running"]}),
+                               ("forbid-promotion", "deploy", {}),
+                               ("forbid-delegated-verify", "verify", {}),
+                               ("forbid-unsandboxed-test", "test", {"cwd": str(candidate), "kind":"node_test"})):
+            with self.assertRaisesRegex(AuthorizationError, "LOOP_PROJECT_EFFECT_NOT_ALLOWED"):
+                run(ref, cap, args)
+        with self.assertRaisesRegex(AuthorizationError, "LOOP_PROJECT_OWNER_OR_EPOCH_CHANGED"):
+            run("forbid-handoff", "write", operation, user=Principal("other", "test", actions))
+        self.assertEqual(self.store.get_work("work").owner_principal_id, "owner")
+        with self.assertRaisesRegex(LoopContractError, "LOOP_PROJECT_CONTRACT_IMMUTABLE"):
+            self.turns.save_plan("loop", 1, OWNER, plan_id="guarded", expected_revision=1,
+                                 plan={"project_contract":{"candidate_root":"production"}})
+        # Even a legitimate expansion of the outer Work is not an expansion of the project envelope.
+        self.store.update_work_scope(work_id="work", principal_id="owner", expected_epoch=1,
+            request_summary="Wider Work only", roots=(*self.work.roots, str(production)), actions=self.work.actions)
+        with self.assertRaisesRegex(AuthorizationError, "LOOP_PROJECT_EFFECT_NOT_ALLOWED"):
+            run("forbid-prod-after-scope-update", "write", operation)
+        self.assertEqual(self.turns.status("loop")["objective"]["project_contract"], before)
+        self.assertFalse((production / "existing.txt").exists())
+        active_turn = 1
+        if observe_candidate_failure:
+            wrong = "restore lost the note"
+            write("initial-candidate", candidate, "restored.txt", wrong)
+            read = run("bounded-read", "read", {"path": str(candidate / "restored.txt"),"operation":"file"})
+            self.assertEqual(read.output["text"], wrong)
+            pending = [{"source":"original", "state":"pending", "finding":"Bound candidate restore is incorrect",
+                        "requirements":["restore-text","preserve-order"]}]
+            first = self.turns.decide("loop",1,OWNER,decision={"route":"continue","result":"Original text was not restored",
+                "next_instruction":"Replace the incorrect candidate output and verify both outcomes",
+                "operation_refs":["bounded-read"],"request_review":pending})
+            self.assertEqual(first["turn"]["decision"]["route"], "continue")
+            self.reply(1, OWNER)
+            self.prepare(OWNER)
+            roadmap = self.turns.status("loop")["plan"]["plan"]
+            self.turns.save_plan("loop",2,OWNER,plan_id="guarded",expected_revision=1,
+                plan={**roadmap,"revision":{"observed":"Candidate restore text differs",
+                    "next_action":"Make bounded replacement", "operation_refs":["bounded-read"]}})
+            run("replace-bad-candidate", "write", {"path":str(candidate/"restored.txt"),
+                "content":"correct note","expected_sha256":hashlib.sha256(wrong.encode()).hexdigest()})
+            active_turn = 2
+        results = {}
+        for folder in (experiment, candidate):
+            for requirement, (name, output) in self.project_outputs.items():
+                tag = folder.name + "-" + requirement
+                if not (observe_candidate_failure and folder == candidate and requirement == "restore-text"):
+                    self.assertEqual(write("write-" + tag, folder, name, output).outcome, Outcome.APPLIED)
+                result = test("test-" + tag, folder, name, output)
+                self.assertEqual(result.evidence["status"], "PASS")
+                results[tag] = "test-" + tag
+        review = [{"source":"original", "state":"verified", "finding":"Exact original outcome and protection.",
+                   "requirements":["preserve-order","restore-text"]}]
+        decision = {"route":"complete", "result":"Restored text and original group order",
+                    "condition_evidence":{"preserve-order":"candidate order", "restore-text":"candidate text"},
+                    "request_review":review}
+        with self.assertRaisesRegex(LoopContractError, "LOOP_SOLO_FRESH_PASS_REQUIRED"):
+            self.turns.decide("loop", active_turn, OWNER, decision={**decision,"operation_refs":[
+                results["experiment-preserve-order"],results["experiment-restore-text"]]})
+        with self.assertRaisesRegex(LoopContractError, "LOOP_SOLO_CONDITION_TEST_REQUIRED"):
+            self.turns.decide("loop", active_turn, OWNER, decision={**decision,"operation_refs":[
+                results["candidate-restore-text"],results["experiment-preserve-order"]]})
+        exact = {**decision, "operation_refs":[results["candidate-restore-text"],results["candidate-preserve-order"]]}
+        changed = candidate / "group-order.txt"
+        changed.write_text("wrong byte after the PASS")
+        with self.assertRaisesRegex(LoopContractError, "LOOP_PROJECT_CANDIDATE_EVIDENCE_CHANGED"):
+            self.turns.decide("loop", active_turn, OWNER, decision=exact)
+        changed.write_text("a,b")
+        self.turns.decide("loop", active_turn, OWNER, decision=exact)
+        with self.assertRaisesRegex(AuthorizationError, "LOOP_PROJECT_EFFECT_NOT_ALLOWED"):
+            write("no-change-while-terminal", candidate, "new.txt", "too late")
+        if changed_after_decision:
+            # Simulates a change outside the guarded BCT Work; the terminal Watch must not bless it.
+            changed.write_text("out-of-band change before terminal observation")
+            self.reply(active_turn, OWNER, expected_state="BLOCKED")
+            state = self.turns.status("loop")
+            self.assertNotEqual(state["objective"]["run_state"], "COMPLETED")
+            self.assertIsNone(state["objective"]["completion"])
+            self.assertEqual(state["turn"]["decision"]["blocked_reason"], "LOOP_PROJECT_CANDIDATE_EVIDENCE_CHANGED")
+        else:
+            self.reply(active_turn, OWNER)
+            self.assertEqual(self.turns.status("loop")["objective"]["run_state"], "COMPLETED")
+            with self.assertRaisesRegex(AuthorizationError, "LOOP_PROJECT_EFFECT_NOT_ALLOWED"):
+                write("no-change-after-close", candidate, "new.txt", "too late")
 
     def test_solo_no_progress_pauses_then_manager_resume(self):
         for n in range(1,4):

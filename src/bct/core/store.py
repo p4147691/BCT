@@ -229,6 +229,11 @@ class Store:
                     actions_json TEXT NOT NULL, owner_principal_id TEXT NOT NULL,
                     assignment_epoch INTEGER NOT NULL, state TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS loop_project_contracts (
+                    work_id TEXT PRIMARY KEY, loop_id TEXT NOT NULL UNIQUE, owner_principal_id TEXT NOT NULL,
+                    assignment_epoch INTEGER NOT NULL, contract_json TEXT NOT NULL,
+                    FOREIGN KEY(work_id) REFERENCES works(work_id)
+                );
                 CREATE TABLE IF NOT EXISTS operations (
                     operation_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, principal_id TEXT NOT NULL,
                     request_digest TEXT NOT NULL, capability TEXT NOT NULL, target TEXT NOT NULL,
@@ -1458,12 +1463,17 @@ class Store:
                         resources: tuple[str, ...], policy_revision: str,
                         background_job: dict[str, Any] | None = None,
                         require_clear_unknown_claims: bool = False,
+                        project_authority_source: str = "",
+                        project_arguments: dict | None = None,
                         ) -> tuple[bool, OperationResult]:
+        from bct.project_outcome_contract import grant_project_operation
         now = time.time()
         with self.transaction() as db:
             current = db.execute("SELECT * FROM works WHERE work_id=?", (work.work_id,)).fetchone()
             if current is None or current["owner_principal_id"] != principal_id or current["assignment_epoch"] != work.assignment_epoch:
                 raise ConflictError("WORK_ASSIGNMENT_CHANGED")
+            grant_project_operation(db, work.work_id, principal_id, work.assignment_epoch,
+                                    project_authority_source, operation_id, capability, project_arguments)
             existing = db.execute("SELECT * FROM operations WHERE operation_id=?", (operation_id,)).fetchone()
             if existing is not None:
                 if existing["work_id"] != work.work_id:
