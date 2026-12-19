@@ -141,7 +141,17 @@ class LoopTurnTests(unittest.TestCase):
             if self._testMethodName.endswith("_evidence"):
                 for condition in conditions.values():
                     condition["planning_protocol"] = "evidence-v1"
-        initial = self._summary_roadmap() if self._testMethodName == "test_solo_planning_after_evidence" else None
+        outcome_gate = self._testMethodName.startswith("test_solo_planning_outcome_gate_")
+        if outcome_gate:
+            for condition in conditions.values():
+                condition["planning_protocol"] = "evidence-v2"
+            if self._testMethodName.endswith(("then_retry_stops", "canary_read_or_wait")):
+                conditions["title"] = {"description": "Inspect the pinned report input",
+                    "planning_protocol": "evidence-v2", "test_kind": "file_sha256",
+                    "test_target": "alternate-input.txt", "source_files": {
+                        "alternate-input.txt": hashlib.sha256(b"approved source input").hexdigest()}}
+        initial = (self._summary_roadmap() if outcome_gate
+                   or self._testMethodName == "test_solo_planning_after_evidence" else None)
         self.turns.start(work=self.work, loop_id="loop", task_id="task",
                          context=("original", "direction", OWNER, "" if self._testMethodName.startswith("test_solo") else SUPERVISOR, "network"),
                          overall_plan="overall", conditions=conditions,
@@ -467,6 +477,95 @@ class LoopTurnTests(unittest.TestCase):
         self.reply(1,OWNER,expected_state="BLOCKED")
         with self.assertRaisesRegex(LoopContractError,"LOOP_SOLO_RECONCILIATION_REQUIRED"):
             self.turns.resume("loop",1,OWNER,"resume")
+        self.assertFalse(self.ops.sends)
+
+    def _gate_training_plan(self, turn):
+        self.prepare(OWNER)
+        self.turns.save_plan("loop", turn, OWNER, plan_id="report", expected_revision=turn - 1,
+            plan={**self._summary_roadmap(), "revision": {"observed": "Prior observed result",
+                  "next_action": "Reassess the remaining outcome", "response_turn_key": f"assistant-{turn - 1}"}})
+
+    def _gate_criterion_receipt(self, ref, key, *, unrelated=False):
+        pin = self.turns.status("loop")["objective"]["completion_conditions"][key]
+        self._solo_test_receipt(ref, "PASS", evidence={"kind": "unittest", "status": "PASS",
+            "returncode": 0, "source_head": pin["source_head"], "test_source_paths": ["checks.py"],
+            "targets": ["checks.Acceptance.test_unrelated" if unrelated else pin["test_target"]]})
+
+    def _gate_read_receipt(self, ref, value, *, relative_path="alternate-input.txt"):
+        from bct.features.files import FileReadFeature
+        path = self.root / relative_path
+        path.write_text(value, encoding="utf-8")
+        feature = FileReadFeature()
+        request = feature.prepare(work=self.work, arguments={"operation": "file", "path": str(path)})
+        result = feature.execute(request)
+        self.store.begin_operation(operation_id=ref, work=self.work, principal_id="owner",
+            request_digest=ref, capability="read", target=request.target, resources=(), policy_revision="test")
+        self.store.finish_operation(operation_id=ref, outcome=result.outcome, error=None,
+            release_claims=True, evidence=result.evidence)
+
+    def _gate_decide(self, turn, refs, instruction, *, review=True, route="continue"):
+        return self.turns.decide("loop", turn, OWNER, decision={"route": route,
+            "delay_seconds": 2 if route == "wait" else 0,
+            "result": "Review this outcome against the original request", "next_instruction": instruction,
+            "request_review": [{"source": "original" if review else "rewritten request", "state": "pending",
+                "finding": "Keep checking the report result", "requirements": ["title", "value"]}],
+            "operation_refs": refs})["turn"]["decision"]
+
+    def test_solo_planning_outcome_gate_rejects_irrelevant_pass_and_invalid_review(self):
+        self._gate_criterion_receipt("green-but-unrelated", "title", unrelated=True)
+        before = self.turns.status("loop")["turn"]
+        with self.assertRaisesRegex(LoopContractError, "LOOP_ORIGINAL_REQUEST_COVERAGE_INCOMPLETE"):
+            self._gate_decide(1, ["green-but-unrelated"], "Check other input", review=False)
+        self.assertEqual(self.turns.status("loop")["turn"], before)
+        self.assertFalse(self.ops.sends)
+        decision = self._gate_decide(1, ["green-but-unrelated"], "Check other input")
+        self.assertEqual(decision["route"], "blocked")
+        self.assertEqual(decision["blocked_reason"], "LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED")
+        self.reply(1, OWNER, expected_state="BLOCKED")
+        self.assertFalse(self.ops.sends)
+
+    def test_solo_planning_outcome_gate_new_requirement_advances_but_same_pass_reworded_stops(self):
+        self._gate_criterion_receipt("title-original", "title")
+        first = self._gate_decide(1, ["title-original"], "Verify the total now")
+        self.assertEqual(first["route"], "continue")
+        self.reply(1, OWNER)
+        self._gate_training_plan(2)
+        self._gate_criterion_receipt("value-first", "value")
+        second = self._gate_decide(2, ["value-first"], "Compare the report")
+        self.assertEqual(second["route"], "continue")
+        self.reply(2, OWNER)
+        self._gate_training_plan(3)
+        self._gate_criterion_receipt("value-repeat-fresh-id", "value")
+        third = self._gate_decide(3, ["value-repeat-fresh-id"], "Take another look at our checked output")
+        self.assertEqual(third["route"], "blocked")
+        self.assertEqual(third["blocked_reason"], "LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED")
+        sends = dict(self.ops.sends)
+        self.reply(3, OWNER, expected_state="BLOCKED")
+        self.assertEqual(self.ops.sends, sends)
+
+    def test_solo_planning_outcome_gate_novel_diagnostic_can_change_approach_then_retry_stops(self):
+        self._gate_read_receipt("diagnostic-one", "First input candidate")
+        first = self._gate_decide(1, ["diagnostic-one"], "Inspect the first candidate")
+        self.assertEqual(first["route"], "continue")
+        self.reply(1, OWNER)
+        self._gate_training_plan(2)
+        self._gate_read_receipt("diagnostic-two", "Second input has the required source data")
+        second = self._gate_decide(2, ["diagnostic-two"], "Build the report using the alternate input")
+        self.assertEqual(second["route"], "continue")
+        self.reply(2, OWNER)
+        self._gate_training_plan(3)
+        self._gate_read_receipt("diagnostic-reworded", "Second input has the required source data")
+        third = self._gate_decide(3, ["diagnostic-reworded"], "Build again with the secondary source")
+        self.assertEqual(third["route"], "blocked")
+        self.assertEqual(third["blocked_reason"], "LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED")
+
+    def test_solo_planning_outcome_gate_unrelated_canary_read_or_wait(self):
+        self._gate_read_receipt("canary-read", "A changing unrelated file", relative_path="canary.txt")
+        decision = self._gate_decide(1, ["canary-read"], "Try a reworded next action", route="wait")
+        self.assertEqual(decision["route"], "blocked")
+        self.assertEqual(decision["blocked_reason"], "LOOP_SOLO_OUTCOME_PROGRESS_REQUIRED")
+        self.assertIn("Stopped without scheduling another turn", decision["result"])
+        self.reply(1, OWNER, expected_state="BLOCKED")
         self.assertFalse(self.ops.sends)
 
     def test_solo_no_progress_pauses_then_manager_resume(self):
