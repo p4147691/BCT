@@ -1707,10 +1707,16 @@ class SendDelayedMessageService:
             on_read_error("RCC_READ_NO_ENVELOPE")
         return reply
 
-    def _activity_for(self, row: dict) -> dict:
+    def _activity_for(self, row: dict, *, empty_states=None) -> dict:
         """Read the existing RCC DOM activity signal for one exact watched chat."""
         ctx = row["context"]
         instance = str(ctx["instance_id"])
+        # Negative, fully identified empty state may be reused within one poll.
+        if empty_states is not None:
+            seen = empty_states.get(instance)
+            if seen is not None and time.monotonic() - seen <= 0.25:
+                return {}
+            empty_states.pop(instance, None)
         response = self.browser_feature.client.request(
             instance_id=instance,
             request_id="delayed-activity-" + hashlib.sha256(
@@ -1722,6 +1728,11 @@ class SendDelayedMessageService:
         endpoints = state.get("endpoints") if isinstance(state, dict) else None
         if not (isinstance(response, dict) and response.get("ok") is True
                 and isinstance(endpoints, list)):
+            return {}
+        if (empty_states is not None and state.get("instanceId") == instance
+                and isinstance(state.get("sessionId"), str) and state["sessionId"].strip()
+                and state.get("tabs") == [] and endpoints == []):
+            empty_states[instance] = time.monotonic()
             return {}
         matches = [item for item in endpoints if isinstance(item, dict)
                    and str(item.get("conversationKey") or "").lower()
@@ -1771,14 +1782,15 @@ class SendDelayedMessageService:
             "window_id": int(endpoint.get("windowId") or 0),
         }
 
-    def _recover_if_stopped(self, row: dict) -> dict:
+    def _recover_if_stopped(self, row: dict, *, empty_states=None) -> dict:
         """Turn repeated RCC stop signals into a Manager recovery notice.
 
         The old implementation silently sent a new Worker instruction or made
         a new Chat.  BCT may observe and preserve the evidence, but a Manager
         (or its declared successor) must author a Recover Node Direction.
         """
-        activity = self._activity_for(row)
+        activity = (self._activity_for(row) if empty_states is None
+                    else self._activity_for(row, empty_states=empty_states))
         if not activity:
             self.ledger.clear_recovery_signal(row)
             return {}
@@ -2343,14 +2355,20 @@ class SendDelayedMessageService:
 
     def poll_once(self, limit: int = 8) -> dict:
         events=[]
+        empty_states = {}
         for row in self.ledger.watching(limit=limit):
             try:
-                recovery = self._recover_if_stopped(row)
+                recovery = self._recover_if_stopped(row, empty_states=empty_states)
                 if recovery:
                     if recovery.get("status") == "RECOVERY_NEEDED":
                         events.append({"task_id": row["task_id"],
                                        "generation": row["generation"], **recovery})
                     continue
+                seen = empty_states.get(str(row["context"]["instance_id"]))
+                if seen is not None and time.monotonic() - seen <= 0.25:
+                    # Preserve _locate's exact negative outcome; never reuse a positive.
+                    raise ValueError("DELAYED_TARGET_NOT_EXACT")
+                empty_states.clear()  # do not carry negative evidence across possible effects
                 observation=self._response_for(row)
                 if not observation:
                     continue

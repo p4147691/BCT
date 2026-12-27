@@ -273,6 +273,60 @@ class SelfPrearmGuidanceTests(unittest.TestCase):
             self.assertEqual("WATCHING", watched["state"])
             self.assertEqual(MANAGER, json.loads(watched["context_json"])["recovery_needed"]["reported_manager_conversation_key"])
 class DelayedSendRccFlowTests(unittest.TestCase):
+    def test_verified_empty_state_is_coalesced_only_within_poll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = root / "bct.toml"
+            policy.write_text('[policy]\nnormal_actions=["browser"]\napproval_actions=[]\n', encoding="utf-8")
+            bct = BCT(state_path=root / "state.sqlite", policy_path=policy)
+            rcc = SimulatedRcc()
+            browser = BrowserFeature(rcc, store=bct.store)
+            bct.operations._features["browser"] = browser
+            principal = Principal("tester", "test", frozenset({"browser"}))
+            work = bct.create_work(work_id="empty-poll-work", request_summary="verify empty state", roots=[str(root)], actions=["browser"], principal=principal)
+            service = SendDelayedMessageService(store=bct.store, browser_feature=browser, operations=bct.operations)
+            for n in range(4):
+                armed = bct.operations.run(principal=principal, work_id=work.work_id,
+                    operation_id=f"empty-arm-{n}", capability="browser",
+                    arguments={"command":"send-delayed-message", "task_id":f"empty-task-{n}",
+                        "instance_id":INSTANCE, "conversation_key":WORKER,
+                        "manager_conversation_key":MANAGER})
+                self.assertEqual(Outcome.APPLIED, armed.outcome, armed.as_dict())
+            original = rcc.request
+            calls = []
+            empty = True
+            def request(**kwargs):
+                command = kwargs['command']
+                if command in ('state', 'rcc_get_extension_state'):
+                    calls.append(command)
+                    if empty:
+                        return {"ok":True,"state":{"instanceId":INSTANCE,
+                            "sessionId":SESSION if empty is True else "",
+                            "tabs":[],"endpoints":[]}}
+                return original(**kwargs)
+            rcc.request = request
+            before = [service.ledger.get(f"empty-task-{n}", 1)["state"] for n in range(4)]
+            first = service.poll_once()
+            self.assertEqual(1, len(calls))
+            self.assertEqual(4, len(first["events"]))
+            self.assertTrue(all(e['status']=='ERROR' and e['reason']=='ValueError' for e in first['events']))
+            self.assertEqual(before, [service.ledger.get(f"empty-task-{n}", 1)["state"] for n in range(4)])
+            self.assertEqual([], rcc.sent)
+            # Malformed state is never shared as an authoritative empty state.
+            empty = "invalid-session"
+            calls.clear()
+            third = service.poll_once()
+            self.assertEqual(8, len(calls))
+            self.assertEqual(4, len(third["events"]))
+            self.assertEqual([], rcc.sent)
+            service = SendDelayedMessageService(store=bct.store, browser_feature=browser, operations=bct.operations)
+            empty = False
+            calls.clear()
+            second = service.poll_once()
+            self.assertGreaterEqual(len(calls), 4)
+            self.assertEqual([], second["events"])
+            self.assertEqual([], rcc.sent)
+
     def test_disconnected_manager_return_is_checkpointed_and_collected_by_supervisor(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
