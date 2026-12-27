@@ -119,6 +119,41 @@ class LibraryMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("manual", data)
         self.assertEqual("bct_capabilities", data["discovery"]["tool"])
 
+    async def test_guide_is_metadata_only_and_available_in_each_mode(self):
+        for mode in ("full", "compact", "hybrid"):
+            server = self.server(mode)
+            before = [t.model_dump(mode="json", by_alias=True) for t in await server.list_tools()]
+            data = await self.call(server)
+            guide = data["command_guide"]
+            names = set(data["tools"])
+            self.assertEqual(names, {t["name"] for t in before})
+            self.assertLessEqual(set(guide["basic"]), names)
+            self.assertLessEqual(set(guide["aliases"]) | set(guide["aliases"].values()), names)
+            self.assertEqual(len(names), guide["registered_count"])
+            self.assertEqual(len(names), len(guide["basic"]) + len(guide["aliases"]) + guide["specialist_count"])
+            self.assertIn("bct_scoped_read", guide["basic"])
+            self.assertNotIn("bct_read", guide["basic"])
+            self.assertIn("bct_dispatch", guide["basic"]) if mode != "full" else self.assertNotIn("bct_dispatch", guide["basic"])
+            self.assertEqual(before, [t.model_dump(mode="json", by_alias=True) for t in await server.list_tools()])
+
+    async def test_guide_respects_settings_and_legacy_only_names(self):
+        with tempfile.TemporaryDirectory() as path:
+            settings = Path(path) / "mcp_tools.toml"
+            settings.write_text('[tools.bct_create_work]\nenabled=false\n[tools.bct_github_inbox]\nenabled=false\n', encoding="utf-8")
+            server = build_mcp(SimpleNamespace(operations=Operations(), mcp_catalogue_path=settings))
+            data = await self.call(server)
+            guide = data["command_guide"]
+            self.assertNotIn("bct_create_work", data["tools"])
+            self.assertIn("bct_work_create", guide["basic"])
+            self.assertNotIn("bct_work_create", guide["aliases"])
+            self.assertIn("bct_github_inbox_get", guide["basic"])
+            self.assertNotIn("bct_github_inbox", guide["aliases"].values())
+
+    async def test_guide_does_not_change_exact_query_or_invalid_response(self):
+        server = self.server()
+        for args in ({"tool_name": "bct_status"}, {"query": "read"}, {"limit": 21}, {"include_manual": True}):
+            self.assertNotIn("command_guide", await self.call(server, **args))
+
     async def test_exact_input_schema_comes_from_each_actual_mode(self):
         for mode in ("full", "compact", "hybrid"):
             server = self.server(mode)

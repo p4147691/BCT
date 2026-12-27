@@ -248,7 +248,7 @@
         {"path": "src/bct/discovery_views.py", "symbol": "capability_view / rcc_command_view / rcc_recipe_view"},
         {"path": "src/bct/mcp_server.py", "symbol": "bct_capabilities / bct_rcc_command_catalog / bct_rcc_recipe_catalog (public adapters)"}
       ],
-      "contract": "Assemble read-only capability and RCC catalogue views from actual server metadata and existing discovery blocks. Transport-free functions do not register tools, invoke capabilities or grant authority.",
+      "contract": "Assemble read-only capability and RCC catalogue views from actual server metadata and existing discovery blocks. Transport-free functions do not register tools, invoke capabilities or grant authority. Default capability discovery also provides a selection-only basic guide and live alias map; it preserves the complete registered list, exact schemas, and existing authorization and routing.",
       "effects": [],
       "safety": ["actual-runtime-metadata", "no-tool-execution", "no-permission-grant", "catalogue-warning-preserved"],
       "tests": ["tests/test_mcp_read_transform_extraction.py", "tests/test_component_library_discovery.py"],
